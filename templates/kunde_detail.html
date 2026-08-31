@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="de">
+<head>
+    <meta charset="utf-8">
+    <title>KADB - Kundendetails</title>
+</head>
+<body>
+    <h1>Kundendetails</h1>
+
+    <dl>
+        <dt>Firmenname</dt>
+        <dd>{{ kunde["name"] }}</dd>
+
+        <dt>Ansprechpartner</dt>
+        <dd>{{ kunde["ansprechpartner"] or "-" }}</dd>
+
+        <dt>E-Mail</dt>
+        <dd>{{ kunde["email"] or "-" }}</dd>
+
+        <dt>Telefon</dt>
+        <dd>{{ kunde["telefon"] or "-" }}</dd>
+    </dl>
+
+    <p>
+        <a href="{{ url_for('kunden') }}">Zur Kundenliste</a>
+    </p>
+</body>
+</html>

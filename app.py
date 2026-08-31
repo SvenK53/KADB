@@ -81,6 +81,24 @@ def neuer_kunde():
 
     return render_template("kunde_neu.html")
 
+@app.route("/kunden/<int:kunde_id>")
+def kunde_detail(kunde_id):
+    connection = get_db_connection()
+    kunde = connection.execute(
+        """
+        SELECT id, name, ansprechpartner, email, telefon
+        FROM kunden
+        WHERE id = ?
+        """,
+        (kunde_id,),
+    ).fetchone()
+    connection.close()
+
+    if kunde is None:
+        return "Kunde nicht gefunden.", 404
+
+    return render_template("kunde_detail.html", kunde=kunde)
+
 
 if __name__ == "__main__":
     init_database()
