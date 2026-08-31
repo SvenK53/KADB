@@ -26,6 +26,15 @@
         Kunde bearbeiten
         </a>
     </p>
+    <hr>
+
+    <form
+        method="post"
+        action="{{ url_for('kunde_loeschen', kunde_id=kunde['id']) }}"
+        onsubmit="return confirm('Soll dieser Kunde wirklich gelöscht werden?');"
+    >
+        <button type="submit">Kunde löschen</button>
+    </form>
     <p>
         <a href="{{ url_for('kunden') }}">Zur Kundenliste</a>
     </p>

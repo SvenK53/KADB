@@ -142,6 +142,23 @@ def kunde_bearbeiten(kunde_id):
     connection.close()
     return render_template("kunde_bearbeiten.html", kunde=kunde)
 
+@app.route("/kunden/<int:kunde_id>/loeschen", methods=["POST"])
+def kunde_loeschen(kunde_id):
+    connection = get_db_connection()
+
+    connection.execute(
+        """
+        DELETE FROM kunden
+        WHERE id = ?
+        """,
+        (kunde_id,),
+    )
+
+    connection.commit()
+    connection.close()
+
+    return redirect(url_for("kunden"))
+
 
 if __name__ == "__main__":
     init_database()
