@@ -8,6 +8,8 @@
     <h1>Kundendetails</h1>
 
     <dl>
+	<dt>Kundennummer</dt>
+	<dd>{{ kunde["kundennummer"] or "-" }}</dd>
         <dt>Firmenname</dt>
         <dd>{{ kunde["name"] }}</dd>
 
@@ -16,6 +18,12 @@
 
         <dt>E-Mail</dt>
         <dd>{{ kunde["email"] or "-" }}</dd>
+
+	<dt>USt-IdNr.</dt>
+	<dd>{{ kunde["ust_id"] or "-" }}</dd>
+
+	<dt>Steuersatz</dt>
+	<dd>{{ kunde["steuersatz"] or 0 }} %</dd>
 
         <dt>Telefon</dt>
         <dd>{{ kunde["telefon"] or "-" }}</dd>

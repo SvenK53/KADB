@@ -19,6 +19,40 @@
             >
         </p>
 
+	<p>
+	    <label for="kundennummer">Kundennummer</label><br>
+	    <input
+	        type="text"
+	        id="kundennummer"
+	        name="kundennummer"
+	        value="{{ kunde['kundennummer'] or '' }}"
+	    >
+	</p>
+
+	<p>
+	    <label for="ust_id">USt-IdNr.</label><br>
+	    <input
+	        type="text"
+	        id="ust_id"
+	        name="ust_id"
+	        value="{{ kunde['ust_id'] or '' }}"
+	    >
+	</p>
+	
+	<p>
+	    <label for="steuersatz">Steuersatz in Prozent</label><br>
+	    <input
+	        type="number"
+	        id="steuersatz"
+	        name="steuersatz"
+	        value="{{ kunde['steuersatz'] or 19 }}"
+	        min="0"
+	        max="100"
+	        step="0.01"
+	        required
+	    >
+	</p>
+
         <p>
             <label for="ansprechpartner">Ansprechpartner</label><br>
             <input

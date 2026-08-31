@@ -12,7 +12,39 @@
             <label for="name">Firmenname *</label><br>
             <input type="text" id="name" name="name" required>
         </p>
+	<p>
+	    <label for="kundennummer">Kundennummer</label><br>
+	    <input
+	        type="text"
+	        id="kundennummer"
+	        name="kundennummer"
+	        placeholder="z. B. K-10001"
+	    >
+	</p>
 
+	<p>
+	    <label for="ust_id">USt-IdNr.</label><br>
+	    <input
+	        type="text"
+	        id="ust_id"
+	        name="ust_id"
+	        placeholder="z. B. DE123456789"
+	    >
+	</p>
+	
+	<p>
+	    <label for="steuersatz">Steuersatz in Prozent</label><br>
+	    <input
+	        type="number"
+	        id="steuersatz"
+	        name="steuersatz"
+	        value="19"
+	        min="0"
+	        max="100"
+	        step="0.01"
+	        required
+	    >
+	</p>
         <p>
             <label for="ansprechpartner">Ansprechpartner</label><br>
             <input type="text" id="ansprechpartner" name="ansprechpartner">

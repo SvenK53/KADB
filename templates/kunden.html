@@ -15,24 +15,28 @@
         <table border="1" cellpadding="6">
             <thead>
                 <tr>
-                    <th>Firma</th>
-                    <th>Ansprechpartner</th>
-                    <th>E-Mail</th>
-                    <th>Telefon</th>
-                </tr>
+		    <th>Kundennummer</th>
+		    <th>Firma</th>
+		    <th>Ansprechpartner</th>
+		    <th>E-Mail</th>
+		    <th>Telefon</th>
+		    <th>Steuersatz</th>
+		</tr>
             </thead>
             <tbody>
                 {% for kunde in kunden %}
                     <tr>
-			<td>
-			    <a href="{{ url_for('kunde_detail', kunde_id=kunde['id']) }}">
-			        {{ kunde["name"] }}
-			    </a>
-			</td>
-                        <td>{{ kunde["ansprechpartner"] or "" }}</td>
-                        <td>{{ kunde["email"] or "" }}</td>
-                        <td>{{ kunde["telefon"] or "" }}</td>
-                    </tr>
+    			<td>{{ kunde["kundennummer"] or "" }}</td>
+    			<td>
+        		<a href="{{ url_for('kunde_detail', kunde_id=kunde['id']) }}">
+            		    {{ kunde["name"] }}
+        		</a>
+    			</td>
+    			<td>{{ kunde["ansprechpartner"] or "" }}</td>
+    			<td>{{ kunde["email"] or "" }}</td>
+    			<td>{{ kunde["telefon"] or "" }}</td>
+		        <td>{{ kunde["steuersatz"] or 0 }} %</td>
+		    </tr>
                 {% endfor %}
             </tbody>
         </table>

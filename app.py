@@ -26,8 +26,48 @@ def init_database():
             name TEXT NOT NULL,
             ansprechpartner TEXT,
             email TEXT,
-            telefon TEXT
+            telefon TEXT,
+            kundennummer TEXT,
+            ust_id TEXT,
+            steuersatz REAL DEFAULT 19.0
         )
+        """
+    )
+
+    vorhandene_spalten = connection.execute(
+        "PRAGMA table_info(kunden)"
+    ).fetchall()
+
+    spaltennamen = [spalte["name"] for spalte in vorhandene_spalten]
+
+    if "kundennummer" not in spaltennamen:
+        connection.execute(
+            "ALTER TABLE kunden ADD COLUMN kundennummer TEXT"
+        )
+
+    if "ust_id" not in spaltennamen:
+        connection.execute(
+            "ALTER TABLE kunden ADD COLUMN ust_id TEXT"
+        )
+
+    if "steuersatz" not in spaltennamen:
+        connection.execute(
+            "ALTER TABLE kunden ADD COLUMN steuersatz REAL DEFAULT 19.0"
+        )
+
+    connection.execute(
+        """
+        UPDATE kunden
+        SET kundennummer = 'K-' || printf('%05d', id)
+        WHERE kundennummer IS NULL OR kundennummer = ''
+        """
+    )
+
+    connection.execute(
+        """
+        UPDATE kunden
+        SET steuersatz = 19.0
+        WHERE steuersatz IS NULL
         """
     )
 
@@ -43,13 +83,23 @@ def startseite():
 @app.route("/kunden")
 def kunden():
     connection = get_db_connection()
+
     kunden_liste = connection.execute(
         """
-        SELECT id, name, ansprechpartner, email, telefon
+        SELECT
+            id,
+            name,
+            kundennummer,
+            ust_id,
+            ansprechpartner,
+            email,
+            telefon,
+            steuersatz
         FROM kunden
         ORDER BY name
         """
     ).fetchall()
+
     connection.close()
 
     return render_template("kunden.html", kunden=kunden_liste)
@@ -59,21 +109,45 @@ def kunden():
 def neuer_kunde():
     if request.method == "POST":
         name = request.form["name"].strip()
+        kundennummer = request.form["kundennummer"].strip()
+        ust_id = request.form["ust_id"].strip()
         ansprechpartner = request.form["ansprechpartner"].strip()
         email = request.form["email"].strip()
         telefon = request.form["telefon"].strip()
+        steuersatz = float(request.form["steuersatz"])
 
         if not name:
             return "Der Firmenname ist ein Pflichtfeld.", 400
 
         connection = get_db_connection()
+
+        if not kundennummer:
+            kundennummer = None
+
         connection.execute(
             """
-            INSERT INTO kunden (name, ansprechpartner, email, telefon)
-            VALUES (?, ?, ?, ?)
+            INSERT INTO kunden (
+                name,
+                kundennummer,
+                ust_id,
+                ansprechpartner,
+                email,
+                telefon,
+                steuersatz
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
-            (name, ansprechpartner, email, telefon),
+            (
+                name,
+                kundennummer,
+                ust_id,
+                ansprechpartner,
+                email,
+                telefon,
+                steuersatz,
+            ),
         )
+
         connection.commit()
         connection.close()
 
@@ -81,17 +155,28 @@ def neuer_kunde():
 
     return render_template("kunde_neu.html")
 
+
 @app.route("/kunden/<int:kunde_id>")
 def kunde_detail(kunde_id):
     connection = get_db_connection()
+
     kunde = connection.execute(
         """
-        SELECT id, name, ansprechpartner, email, telefon
+        SELECT
+            id,
+            name,
+            kundennummer,
+            ust_id,
+            ansprechpartner,
+            email,
+            telefon,
+            steuersatz
         FROM kunden
         WHERE id = ?
         """,
         (kunde_id,),
     ).fetchone()
+
     connection.close()
 
     if kunde is None:
@@ -99,13 +184,22 @@ def kunde_detail(kunde_id):
 
     return render_template("kunde_detail.html", kunde=kunde)
 
+
 @app.route("/kunden/<int:kunde_id>/bearbeiten", methods=["GET", "POST"])
 def kunde_bearbeiten(kunde_id):
     connection = get_db_connection()
 
     kunde = connection.execute(
         """
-        SELECT id, name, ansprechpartner, email, telefon
+        SELECT
+            id,
+            name,
+            kundennummer,
+            ust_id,
+            ansprechpartner,
+            email,
+            telefon,
+            steuersatz
         FROM kunden
         WHERE id = ?
         """,
@@ -118,9 +212,12 @@ def kunde_bearbeiten(kunde_id):
 
     if request.method == "POST":
         name = request.form["name"].strip()
+        kundennummer = request.form["kundennummer"].strip()
+        ust_id = request.form["ust_id"].strip()
         ansprechpartner = request.form["ansprechpartner"].strip()
         email = request.form["email"].strip()
         telefon = request.form["telefon"].strip()
+        steuersatz = float(request.form["steuersatz"])
 
         if not name:
             connection.close()
@@ -129,18 +226,40 @@ def kunde_bearbeiten(kunde_id):
         connection.execute(
             """
             UPDATE kunden
-            SET name = ?, ansprechpartner = ?, email = ?, telefon = ?
+            SET
+                name = ?,
+                kundennummer = ?,
+                ust_id = ?,
+                ansprechpartner = ?,
+                email = ?,
+                telefon = ?,
+                steuersatz = ?
             WHERE id = ?
             """,
-            (name, ansprechpartner, email, telefon, kunde_id),
+            (
+                name,
+                kundennummer,
+                ust_id,
+                ansprechpartner,
+                email,
+                telefon,
+                steuersatz,
+                kunde_id,
+            ),
         )
+
         connection.commit()
         connection.close()
 
         return redirect(url_for("kunde_detail", kunde_id=kunde_id))
 
     connection.close()
-    return render_template("kunde_bearbeiten.html", kunde=kunde)
+
+    return render_template(
+        "kunde_bearbeiten.html",
+        kunde=kunde,
+    )
+
 
 @app.route("/kunden/<int:kunde_id>/loeschen", methods=["POST"])
 def kunde_loeschen(kunde_id):
