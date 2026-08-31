@@ -99,6 +99,49 @@ def kunde_detail(kunde_id):
 
     return render_template("kunde_detail.html", kunde=kunde)
 
+@app.route("/kunden/<int:kunde_id>/bearbeiten", methods=["GET", "POST"])
+def kunde_bearbeiten(kunde_id):
+    connection = get_db_connection()
+
+    kunde = connection.execute(
+        """
+        SELECT id, name, ansprechpartner, email, telefon
+        FROM kunden
+        WHERE id = ?
+        """,
+        (kunde_id,),
+    ).fetchone()
+
+    if kunde is None:
+        connection.close()
+        return "Kunde nicht gefunden.", 404
+
+    if request.method == "POST":
+        name = request.form["name"].strip()
+        ansprechpartner = request.form["ansprechpartner"].strip()
+        email = request.form["email"].strip()
+        telefon = request.form["telefon"].strip()
+
+        if not name:
+            connection.close()
+            return "Der Firmenname ist ein Pflichtfeld.", 400
+
+        connection.execute(
+            """
+            UPDATE kunden
+            SET name = ?, ansprechpartner = ?, email = ?, telefon = ?
+            WHERE id = ?
+            """,
+            (name, ansprechpartner, email, telefon, kunde_id),
+        )
+        connection.commit()
+        connection.close()
+
+        return redirect(url_for("kunde_detail", kunde_id=kunde_id))
+
+    connection.close()
+    return render_template("kunde_bearbeiten.html", kunde=kunde)
+
 
 if __name__ == "__main__":
     init_database()
