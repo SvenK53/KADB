@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="de">
+<head>
+    <meta charset="utf-8">
+    <title>KADB - Auftragsdetails</title>
+</head>
+<body>
+    <h1>Auftragsdetails</h1>
+
+    <dl>
+        <dt>Auftragsnummer</dt>
+        <dd>{{ auftrag["auftragsnummer"] }}</dd>
+
+        <dt>Kunde</dt>
+        <dd>
+            {{ auftrag["kundennummer"] }} -
+            {{ auftrag["kundenname"] }}
+        </dd>
+
+        <dt>Kundenbestellnummer</dt>
+        <dd>{{ auftrag["kundenbestellnummer"] or "-" }}</dd>
+
+        <dt>Ansprechpartner</dt>
+        <dd>{{ auftrag["ansprechpartner"] or "-" }}</dd>
+
+        <dt>Bezeichnung</dt>
+        <dd>{{ auftrag["bezeichnung"] }}</dd>
+
+        <dt>Beschreibung</dt>
+        <dd>{{ auftrag["beschreibung"] or "-" }}</dd>
+
+        <dt>Zeitraum</dt>
+        <dd>
+            {{ auftrag["start_datum"] or "-" }}
+            bis
+            {{ auftrag["ende_datum"] or "-" }}
+        </dd>
+
+        <dt>Status</dt>
+        <dd>{{ auftrag["status"] }}</dd>
+
+        <dt>Stundensatz netto</dt>
+        <dd>{{ "%.2f"|format(auftrag["stundensatz"]) }} €</dd>
+
+        <dt>Tagessatz netto</dt>
+        <dd>{{ "%.2f"|format(auftrag["tagessatz"]) }} €</dd>
+
+        <dt>Kilometersatz netto</dt>
+        <dd>{{ "%.2f"|format(auftrag["kilometersatz"]) }} €</dd>
+
+        <dt>Materialwert netto</dt>
+        <dd>{{ "%.2f"|format(auftrag["materialwert"]) }} €</dd>
+    </dl>
+
+    <p>
+        <a href="{{ url_for('auftraege') }}">
+            Zur Auftragsliste
+        </a>
+    </p>
+</body>
+</html>

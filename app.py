@@ -525,6 +525,45 @@ def neuer_auftrag():
         "auftrag_neu.html",
         kunden=kunden_liste,
     )
+@app.route("/auftraege/<int:auftrag_id>")
+def auftrag_detail(auftrag_id):
+    connection = get_db_connection()
+
+    auftrag = connection.execute(
+        """
+        SELECT
+            auftraege.id,
+            auftraege.auftragsnummer,
+            auftraege.kundenbestellnummer,
+            auftraege.ansprechpartner,
+            auftraege.bezeichnung,
+            auftraege.beschreibung,
+            auftraege.start_datum,
+            auftraege.ende_datum,
+            auftraege.status,
+            auftraege.stundensatz,
+            auftraege.tagessatz,
+            auftraege.kilometersatz,
+            auftraege.materialwert,
+            kunden.name AS kundenname,
+            kunden.kundennummer
+        FROM auftraege
+        JOIN kunden
+            ON kunden.id = auftraege.kunde_id
+        WHERE auftraege.id = ?
+        """,
+        (auftrag_id,),
+    ).fetchone()
+
+    connection.close()
+
+    if auftrag is None:
+        return "Auftrag nicht gefunden.", 404
+
+    return render_template(
+        "auftrag_detail.html",
+        auftrag=auftrag,
+    )
 
 
 if __name__ == "__main__":

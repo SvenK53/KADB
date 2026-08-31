@@ -36,7 +36,11 @@
             <tbody>
                 {% for auftrag in auftraege %}
                     <tr>
-                        <td>{{ auftrag["auftragsnummer"] }}</td>
+                        <td>
+                            <a href="{{ url_for('auftrag_detail', auftrag_id=auftrag['id']) }}">
+                               {{ auftrag["auftragsnummer"] }}
+                           </a>
+                        </td>
                         <td>{{ auftrag["kundenname"] }}</td>
                         <td>
                             {{ auftrag["kundenbestellnummer"] or "" }}
