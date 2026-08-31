@@ -70,6 +70,26 @@ def init_database():
         WHERE steuersatz IS NULL
         """
     )
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS auftraege (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            auftragsnummer TEXT NOT NULL UNIQUE,
+            kunde_id INTEGER NOT NULL,
+            kundenbestellnummer TEXT,
+            ansprechpartner TEXT,
+            bezeichnung TEXT NOT NULL,
+            beschreibung TEXT,
+            start_datum TEXT,
+            ende_datum TEXT,
+            status TEXT NOT NULL DEFAULT 'offen',
+            stundensatz REAL NOT NULL DEFAULT 0.0,
+            kilometersatz REAL NOT NULL DEFAULT 0.0,
+            materialwert REAL NOT NULL DEFAULT 0.0,
+            FOREIGN KEY (kunde_id) REFERENCES kunden (id)
+        )
+        """
+    )
 
     connection.commit()
     connection.close()
