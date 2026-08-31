@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="de">
+<head>
+    <meta charset="utf-8">
+    <title>KADB - Kunden</title>
+</head>
+<body>
+    <h1>KADB - Kundenverwaltung</h1>
+
+    <p>
+        <a href="{{ url_for('neuer_kunde') }}">Neuen Kunden anlegen</a>
+    </p>
+
+    {% if kunden %}
+        <table border="1" cellpadding="6">
+            <thead>
+                <tr>
+                    <th>Firma</th>
+                    <th>Ansprechpartner</th>
+                    <th>E-Mail</th>
+                    <th>Telefon</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for kunde in kunden %}
+                    <tr>
+                        <td>{{ kunde["name"] }}</td>
+                        <td>{{ kunde["ansprechpartner"] or "" }}</td>
+                        <td>{{ kunde["email"] or "" }}</td>
+                        <td>{{ kunde["telefon"] or "" }}</td>
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    {% else %}
+        <p>Noch keine Kunden vorhanden.</p>
+    {% endif %}
+</body>
+</html>
