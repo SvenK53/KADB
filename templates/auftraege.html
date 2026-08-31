@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="de">
+<head>
+    <meta charset="utf-8">
+    <title>KADB - Aufträge</title>
+</head>
+<body>
+    <h1>KADB - Auftragsverwaltung</h1>
+
+    <p>
+        <a href="{{ url_for('kunden') }}">Zur Kundenverwaltung</a>
+    </p>
+
+    <p>
+        <a href="#">Neuen Auftrag anlegen</a>
+    </p>
+
+    {% if auftraege %}
+        <table border="1" cellpadding="6">
+            <thead>
+                <tr>
+                    <th>Auftragsnummer</th>
+                    <th>Kunde</th>
+                    <th>Kundenbestellnummer</th>
+                    <th>Ansprechpartner</th>
+                    <th>Bezeichnung</th>
+                    <th>Stundensatz netto</th>
+                    <th>Kilometersatz netto</th>
+                    <th>Materialwert netto</th>
+                    <th>Status</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for auftrag in auftraege %}
+                    <tr>
+                        <td>{{ auftrag["auftragsnummer"] }}</td>
+                        <td>{{ auftrag["kundenname"] }}</td>
+                        <td>
+                            {{ auftrag["kundenbestellnummer"] or "" }}
+                        </td>
+                        <td>
+                            {{ auftrag["ansprechpartner"] or "" }}
+                        </td>
+                        <td>{{ auftrag["bezeichnung"] }}</td>
+                        <td>{{ "%.2f"|format(auftrag["stundensatz"]) }} €</td>
+                        <td>{{ "%.2f"|format(auftrag["kilometersatz"]) }} €</td>
+                        <td>{{ "%.2f"|format(auftrag["materialwert"]) }} €</td>
+                        <td>{{ auftrag["status"] }}</td>
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    {% else %}
+        <p>Noch keine Aufträge vorhanden.</p>
+    {% endif %}
+</body>
+</html>

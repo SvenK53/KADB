@@ -298,6 +298,35 @@ def kunde_loeschen(kunde_id):
 
     return redirect(url_for("kunden"))
 
+@app.route("/auftraege")
+def auftraege():
+    connection = get_db_connection()
+
+    auftrags_liste = connection.execute(
+        """
+        SELECT
+            auftraege.id,
+            auftraege.auftragsnummer,
+            auftraege.kundenbestellnummer,
+            auftraege.ansprechpartner,
+            auftraege.bezeichnung,
+            auftraege.status,
+            auftraege.stundensatz,
+            auftraege.kilometersatz,
+            auftraege.materialwert,
+            kunden.name AS kundenname
+        FROM auftraege
+        JOIN kunden ON kunden.id = auftraege.kunde_id
+        ORDER BY auftraege.auftragsnummer
+        """
+    ).fetchall()
+
+    connection.close()
+
+    return render_template(
+        "auftraege.html",
+        auftraege=auftrags_liste,
+    )
 
 if __name__ == "__main__":
     init_database()
