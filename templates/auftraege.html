@@ -12,7 +12,9 @@
     </p>
 
     <p>
-        <a href="#">Neuen Auftrag anlegen</a>
+        <a href="{{ url_for('neuer_auftrag') }}">
+    Neuen Auftrag anlegen
+</a>
     </p>
 
     {% if auftraege %}
@@ -25,6 +27,7 @@
                     <th>Ansprechpartner</th>
                     <th>Bezeichnung</th>
                     <th>Stundensatz netto</th>
+                    <th>Tagessatz netto</th>
                     <th>Kilometersatz netto</th>
                     <th>Materialwert netto</th>
                     <th>Status</th>
@@ -43,6 +46,7 @@
                         </td>
                         <td>{{ auftrag["bezeichnung"] }}</td>
                         <td>{{ "%.2f"|format(auftrag["stundensatz"]) }} €</td>
+                        <td>{{ "%.2f"|format(auftrag["Tagessatz"]) }} €</td>
                         <td>{{ "%.2f"|format(auftrag["kilometersatz"]) }} €</td>
                         <td>{{ "%.2f"|format(auftrag["materialwert"]) }} €</td>
                         <td>{{ auftrag["status"] }}</td>

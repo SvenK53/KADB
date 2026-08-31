@@ -19,6 +19,7 @@ def get_db_connection():
 def init_database():
     connection = get_db_connection()
 
+    # Tabelle für Kunden
     connection.execute(
         """
         CREATE TABLE IF NOT EXISTS kunden (
@@ -34,12 +35,16 @@ def init_database():
         """
     )
 
+    # Vorhandene Spalten der Kundentabelle prüfen
     vorhandene_spalten = connection.execute(
         "PRAGMA table_info(kunden)"
     ).fetchall()
 
-    spaltennamen = [spalte["name"] for spalte in vorhandene_spalten]
+    spaltennamen = [
+        spalte["name"] for spalte in vorhandene_spalten
+    ]
 
+    # Fehlende Kundenspalten bei älteren Datenbanken ergänzen
     if "kundennummer" not in spaltennamen:
         connection.execute(
             "ALTER TABLE kunden ADD COLUMN kundennummer TEXT"
@@ -52,9 +57,13 @@ def init_database():
 
     if "steuersatz" not in spaltennamen:
         connection.execute(
-            "ALTER TABLE kunden ADD COLUMN steuersatz REAL DEFAULT 19.0"
+            """
+            ALTER TABLE kunden
+            ADD COLUMN steuersatz REAL DEFAULT 19.0
+            """
         )
 
+    # Bestehende Kunden mit einer Kundennummer versehen
     connection.execute(
         """
         UPDATE kunden
@@ -63,6 +72,7 @@ def init_database():
         """
     )
 
+    # Bestehende Kunden mit dem Standardsatz 19 % versehen
     connection.execute(
         """
         UPDATE kunden
@@ -70,6 +80,8 @@ def init_database():
         WHERE steuersatz IS NULL
         """
     )
+
+    # Tabelle für Aufträge
     connection.execute(
         """
         CREATE TABLE IF NOT EXISTS auftraege (
@@ -84,12 +96,32 @@ def init_database():
             ende_datum TEXT,
             status TEXT NOT NULL DEFAULT 'offen',
             stundensatz REAL NOT NULL DEFAULT 0.0,
+            tagessatz REAL NOT NULL DEFAULT 0.0,
             kilometersatz REAL NOT NULL DEFAULT 0.0,
             materialwert REAL NOT NULL DEFAULT 0.0,
             FOREIGN KEY (kunde_id) REFERENCES kunden (id)
         )
         """
     )
+
+    # Vorhandene Spalten der Auftragstabelle prüfen
+    vorhandene_auftrags_spalten = connection.execute(
+        "PRAGMA table_info(auftraege)"
+    ).fetchall()
+
+    auftrags_spaltennamen = [
+        spalte["name"]
+        for spalte in vorhandene_auftrags_spalten
+    ]
+
+    # Tagessatz bei bereits vorhandenen Datenbanken ergänzen
+    if "tagessatz" not in auftrags_spaltennamen:
+        connection.execute(
+            """
+            ALTER TABLE auftraege
+            ADD COLUMN tagessatz REAL NOT NULL DEFAULT 0.0
+            """
+        )
 
     connection.commit()
     connection.close()
@@ -99,6 +131,10 @@ def init_database():
 def startseite():
     return redirect(url_for("kunden"))
 
+
+# -------------------------------------------------
+# Kundenverwaltung
+# -------------------------------------------------
 
 @app.route("/kunden")
 def kunden():
@@ -122,7 +158,10 @@ def kunden():
 
     connection.close()
 
-    return render_template("kunden.html", kunden=kunden_liste)
+    return render_template(
+        "kunden.html",
+        kunden=kunden_liste,
+    )
 
 
 @app.route("/kunden/neu", methods=["GET", "POST"])
@@ -202,10 +241,16 @@ def kunde_detail(kunde_id):
     if kunde is None:
         return "Kunde nicht gefunden.", 404
 
-    return render_template("kunde_detail.html", kunde=kunde)
+    return render_template(
+        "kunde_detail.html",
+        kunde=kunde,
+    )
 
 
-@app.route("/kunden/<int:kunde_id>/bearbeiten", methods=["GET", "POST"])
+@app.route(
+    "/kunden/<int:kunde_id>/bearbeiten",
+    methods=["GET", "POST"],
+)
 def kunde_bearbeiten(kunde_id):
     connection = get_db_connection()
 
@@ -271,7 +316,9 @@ def kunde_bearbeiten(kunde_id):
         connection.commit()
         connection.close()
 
-        return redirect(url_for("kunde_detail", kunde_id=kunde_id))
+        return redirect(
+            url_for("kunde_detail", kunde_id=kunde_id)
+        )
 
     connection.close()
 
@@ -281,7 +328,10 @@ def kunde_bearbeiten(kunde_id):
     )
 
 
-@app.route("/kunden/<int:kunde_id>/loeschen", methods=["POST"])
+@app.route(
+    "/kunden/<int:kunde_id>/loeschen",
+    methods=["POST"],
+)
 def kunde_loeschen(kunde_id):
     connection = get_db_connection()
 
@@ -298,6 +348,11 @@ def kunde_loeschen(kunde_id):
 
     return redirect(url_for("kunden"))
 
+
+# -------------------------------------------------
+# Auftragsverwaltung
+# -------------------------------------------------
+
 @app.route("/auftraege")
 def auftraege():
     connection = get_db_connection()
@@ -312,11 +367,13 @@ def auftraege():
             auftraege.bezeichnung,
             auftraege.status,
             auftraege.stundensatz,
+            auftraege.tagessatz,
             auftraege.kilometersatz,
             auftraege.materialwert,
             kunden.name AS kundenname
         FROM auftraege
-        JOIN kunden ON kunden.id = auftraege.kunde_id
+        JOIN kunden
+            ON kunden.id = auftraege.kunde_id
         ORDER BY auftraege.auftragsnummer
         """
     ).fetchall()
@@ -327,6 +384,148 @@ def auftraege():
         "auftraege.html",
         auftraege=auftrags_liste,
     )
+
+
+@app.route(
+    "/auftraege/neu",
+    methods=["GET", "POST"],
+)
+def neuer_auftrag():
+    connection = get_db_connection()
+
+    kunden_liste = connection.execute(
+        """
+        SELECT
+            id,
+            kundennummer,
+            name
+        FROM kunden
+        ORDER BY name
+        """
+    ).fetchall()
+
+    if request.method == "POST":
+        auftragsnummer = request.form[
+            "auftragsnummer"
+        ].strip()
+
+        kunde_id = request.form["kunde_id"]
+
+        kundenbestellnummer = request.form[
+            "kundenbestellnummer"
+        ].strip()
+
+        ansprechpartner = request.form[
+            "ansprechpartner"
+        ].strip()
+
+        bezeichnung = request.form[
+            "bezeichnung"
+        ].strip()
+
+        beschreibung = request.form[
+            "beschreibung"
+        ].strip()
+
+        start_datum = request.form["start_datum"]
+        ende_datum = request.form["ende_datum"]
+        status = request.form["status"]
+
+        stundensatz = float(
+            request.form["stundensatz"]
+        )
+
+        tagessatz = float(
+            request.form["tagessatz"]
+        )
+
+        kilometersatz = float(
+            request.form["kilometersatz"]
+        )
+
+        materialwert = float(
+            request.form["materialwert"]
+        )
+
+        if not auftragsnummer:
+            connection.close()
+            return (
+                "Die Auftragsnummer ist ein Pflichtfeld.",
+                400,
+            )
+
+        if not kunde_id:
+            connection.close()
+            return (
+                "Ein Kunde muss ausgewählt werden.",
+                400,
+            )
+
+        if not bezeichnung:
+            connection.close()
+            return (
+                "Die Bezeichnung ist ein Pflichtfeld.",
+                400,
+            )
+
+        try:
+            connection.execute(
+                """
+                INSERT INTO auftraege (
+                    auftragsnummer,
+                    kunde_id,
+                    kundenbestellnummer,
+                    ansprechpartner,
+                    bezeichnung,
+                    beschreibung,
+                    start_datum,
+                    ende_datum,
+                    status,
+                    stundensatz,
+                    tagessatz,
+                    kilometersatz,
+                    materialwert
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    auftragsnummer,
+                    kunde_id,
+                    kundenbestellnummer,
+                    ansprechpartner,
+                    bezeichnung,
+                    beschreibung,
+                    start_datum,
+                    ende_datum,
+                    status,
+                    stundensatz,
+                    tagessatz,
+                    kilometersatz,
+                    materialwert,
+                ),
+            )
+
+            connection.commit()
+
+        except sqlite3.IntegrityError:
+            connection.close()
+
+            return (
+                "Die Auftragsnummer existiert bereits. "
+                "Bitte eine andere Nummer verwenden."
+            ), 400
+
+        connection.close()
+
+        return redirect(url_for("auftraege"))
+
+    connection.close()
+
+    return render_template(
+        "auftrag_neu.html",
+        kunden=kunden_liste,
+    )
+
 
 if __name__ == "__main__":
     init_database()

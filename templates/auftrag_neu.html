@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="de">
+<head>
+    <meta charset="utf-8">
+    <title>KADB - Neuer Auftrag</title>
+</head>
+<body>
+    <h1>Neuen Auftrag anlegen</h1>
+
+    <form method="post">
+        <p>
+            <label for="auftragsnummer">Auftragsnummer *</label><br>
+            <input
+                type="text"
+                id="auftragsnummer"
+                name="auftragsnummer"
+                placeholder="z. B. AUF-10001"
+                required
+            >
+        </p>
+
+        <p>
+            <label for="kunde_id">Kunde *</label><br>
+            <select id="kunde_id" name="kunde_id" required>
+                <option value="">-- Kunde auswählen --</option>
+                {% for kunde in kunden %}
+                    <option value="{{ kunde['id'] }}">
+                        {{ kunde['kundennummer'] }} - {{ kunde['name'] }}
+                    </option>
+                {% endfor %}
+            </select>
+        </p>
+
+        <p>
+            <label for="kundenbestellnummer">
+                Kundenbestellnummer
+            </label><br>
+            <input
+                type="text"
+                id="kundenbestellnummer"
+                name="kundenbestellnummer"
+            >
+        </p>
+
+        <p>
+            <label for="ansprechpartner">Ansprechpartner</label><br>
+            <input
+                type="text"
+                id="ansprechpartner"
+                name="ansprechpartner"
+            >
+        </p>
+
+        <p>
+            <label for="bezeichnung">Bezeichnung *</label><br>
+            <input
+                type="text"
+                id="bezeichnung"
+                name="bezeichnung"
+                required
+            >
+        </p>
+
+        <p>
+            <label for="beschreibung">Projektbeschreibung</label><br>
+            <textarea
+                id="beschreibung"
+                name="beschreibung"
+                rows="5"
+                cols="50"
+            ></textarea>
+        </p>
+
+        <p>
+            <label for="start_datum">Startdatum</label><br>
+            <input type="date" id="start_datum" name="start_datum">
+        </p>
+
+        <p>
+            <label for="ende_datum">Enddatum</label><br>
+            <input type="date" id="ende_datum" name="ende_datum">
+        </p>
+
+        <p>
+            <label for="status">Status</label><br>
+            <select id="status" name="status">
+                <option value="offen">Offen</option>
+                <option value="pausiert">Pausiert</option>
+                <option value="abgeschlossen">Abgeschlossen</option>
+            </select>
+        </p>
+
+        <p>
+            <label for="stundensatz">Stundensatz netto</label><br>
+            <input
+                type="number"
+                id="stundensatz"
+                name="stundensatz"
+                value="0"
+                min="0"
+                step="0.01"
+                required
+            > €
+        </p>
+
+        <p>
+            <label for="tagessatz">Tagessatz netto</label><br>
+            <input
+                type="number"
+                id="tagessatz"
+                name="tagessatz"
+                value="0"
+                min="0"
+                step="0.01"
+                required
+            > €
+        </p>
+
+        <p>
+            <label for="kilometersatz">Kilometersatz netto</label><br>
+            <input
+                type="number"
+                id="kilometersatz"
+                name="kilometersatz"
+                value="0"
+                min="0"
+                step="0.01"
+                required
+            > €
+        </p>
+
+        <p>
+            <label for="materialwert">Materialwert netto</label><br>
+            <input
+                type="number"
+                id="materialwert"
+                name="materialwert"
+                value="0"
+                min="0"
+                step="0.01"
+                required
+            > €
+        </p>
+
+        <button type="submit">Auftrag speichern</button>
+    </form>
+
+    <p>
+        <a href="{{ url_for('auftraege') }}">
+            Zur Auftragsliste
+        </a>
+    </p>
+</body>
+</html>
