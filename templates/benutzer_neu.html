@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="de">
+<head>
+    <meta charset="utf-8">
+    <title>KADB - Neuer Benutzer</title>
+</head>
+<body>
+    <h1>Neuen Benutzer anlegen</h1>
+
+    <form method="post">
+        <p>
+            <label for="login">Login *</label><br>
+            <input type="text" id="login" name="login" required>
+        </p>
+
+        <p>
+            <label for="name">Name *</label><br>
+            <input type="text" id="name" name="name" required>
+        </p>
+
+        <p>
+            <label for="email">E-Mail</label><br>
+            <input type="email" id="email" name="email">
+        </p>
+
+        <p>
+            <label for="passwort">Passwort *</label><br>
+            <input type="password" id="passwort" name="passwort" required>
+        </p>
+
+        <p>
+            <label for="rolle_id">Rolle *</label><br>
+            <select id="rolle_id" name="rolle_id" required>
+                <option value="">Bitte auswählen</option>
+                {% for rolle in rollen %}
+                    <option value="{{ rolle['id'] }}">{{ rolle['name'] }}</option>
+                {% endfor %}
+            </select>
+        </p>
+
+        <p>
+            <label>
+                <input type="checkbox" name="aktiv" value="1" checked>
+                Benutzer ist aktiv
+            </label>
+        </p>
+
+        <button type="submit">Benutzer speichern</button>
+    </form>
+
+    <p>
+        <a href="{{ url_for('benutzer') }}">Zur Benutzerliste</a>
+    </p>
+</body>
+</html>

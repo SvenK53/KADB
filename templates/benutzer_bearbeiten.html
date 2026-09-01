@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="de">
+<head>
+    <meta charset="utf-8">
+    <title>KADB - Benutzer bearbeiten</title>
+</head>
+<body>
+    <h1>Benutzer bearbeiten</h1>
+
+    <form method="post">
+        <p>
+            <label for="login">Login *</label><br>
+            <input
+                type="text"
+                id="login"
+                name="login"
+                value="{{ benutzer['login'] }}"
+                required
+            >
+        </p>
+
+        <p>
+            <label for="name">Name *</label><br>
+            <input
+                type="text"
+                id="name"
+                name="name"
+                value="{{ benutzer['name'] }}"
+                required
+            >
+        </p>
+
+        <p>
+            <label for="email">E-Mail</label><br>
+            <input
+                type="email"
+                id="email"
+                name="email"
+                value="{{ benutzer['email'] or '' }}"
+            >
+        </p>
+
+        <p>
+            <label for="passwort">Neues Passwort</label><br>
+            <input type="password" id="passwort" name="passwort">
+            <br>
+            <small>Leer lassen, um das bisherige Passwort beizubehalten.</small>
+        </p>
+
+        <p>
+            <label for="rolle_id">Rolle *</label><br>
+            <select id="rolle_id" name="rolle_id" required>
+                {% for rolle in rollen %}
+                    <option
+                        value="{{ rolle['id'] }}"
+                        {% if rolle['id'] == benutzer['rolle_id'] %}selected{% endif %}
+                    >
+                        {{ rolle['name'] }}
+                    </option>
+                {% endfor %}
+            </select>
+        </p>
+
+        <p>
+            <label>
+                <input
+                    type="checkbox"
+                    name="aktiv"
+                    value="1"
+                    {% if benutzer['aktiv'] %}checked{% endif %}
+                >
+                Benutzer ist aktiv
+            </label>
+        </p>
+
+        <button type="submit">Änderungen speichern</button>
+    </form>
+
+    <p>
+        <a href="{{ url_for('benutzer') }}">Änderungen verwerfen</a>
+    </p>
+</body>
+</html>
