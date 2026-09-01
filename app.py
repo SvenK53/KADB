@@ -64,6 +64,8 @@ ROLE_NAMES = {
 }
 ORDER_STATUSES = ("offen", "pausiert", "abgeschlossen")
 TIME_STATUSES = ("eingereicht", "genehmigt", "abgelehnt")
+BILLING_TYPES = ("tagessatz", "stunden", "keine")
+BILLING_LABELS = {"tagessatz": "Tagessatz", "stunden": "Stundenabrechnung", "keine": "Keine Abrechnung"}
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS rollen (
@@ -137,10 +139,14 @@ CREATE TABLE IF NOT EXISTS zeiteintraege (
     datum TEXT NOT NULL,
     start_zeit TEXT NOT NULL,
     ende_zeit TEXT,
+    einsatzort TEXT NOT NULL DEFAULT '',
     pause_minuten REAL NOT NULL DEFAULT 0.0,
     rechnung_id INTEGER,
     kilometer REAL NOT NULL DEFAULT 0.0,
     tage REAL NOT NULL DEFAULT 0.0,
+    abrechnungsart TEXT NOT NULL DEFAULT 'stunden',
+    ist_reisezeit INTEGER NOT NULL DEFAULT 0,
+    stundenzettel_ausgeben INTEGER NOT NULL DEFAULT 1,
     beschreibung TEXT NOT NULL DEFAULT '',
     status TEXT NOT NULL DEFAULT 'eingereicht',
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -266,6 +272,10 @@ def init_database() -> None:
             {
                 "updated_at": "TEXT NOT NULL DEFAULT ''",
                 "rechnung_id": "INTEGER",
+                "einsatzort": "TEXT NOT NULL DEFAULT ''",
+                "abrechnungsart": "TEXT NOT NULL DEFAULT 'stunden'",
+                "ist_reisezeit": "INTEGER NOT NULL DEFAULT 0",
+                "stundenzettel_ausgeben": "INTEGER NOT NULL DEFAULT 1",
             },
         )
         add_missing_columns(
@@ -440,9 +450,23 @@ def form_data_customer() -> dict[str, Any]:
 
 
 def form_data_order() -> dict[str, Any]:
+    customer_id = request.form.get("kunde_id", "").strip()
+    customer_defaults: sqlite3.Row | None = None
+    if customer_id:
+        customer_defaults = get_db().execute(
+            "SELECT stundensatz, tagessatz, kilometersatz FROM kunden WHERE id=?",
+            (customer_id,),
+        ).fetchone()
+
+    def order_rate(field: str) -> float:
+        raw = request.form.get(field)
+        if raw is None or raw.strip() == "":
+            return positive_money(customer_defaults[field] if customer_defaults else 0)
+        return positive_money(raw)
+
     data = {
         "auftragsnummer": request.form.get("auftragsnummer", "").strip(),
-        "kunde_id": request.form.get("kunde_id", "").strip(),
+        "kunde_id": customer_id,
         "kundenbestellnummer": request.form.get("kundenbestellnummer", "").strip(),
         "ansprechpartner": request.form.get("ansprechpartner", "").strip(),
         "bezeichnung": request.form.get("bezeichnung", "").strip(),
@@ -450,9 +474,9 @@ def form_data_order() -> dict[str, Any]:
         "start_datum": parse_date(request.form.get("start_datum")),
         "ende_datum": parse_date(request.form.get("ende_datum")),
         "status": request.form.get("status", "offen"),
-        "stundensatz": positive_money(request.form.get("stundensatz", "0")),
-        "tagessatz": positive_money(request.form.get("tagessatz", "0")),
-        "kilometersatz": positive_money(request.form.get("kilometersatz", "0")),
+        "stundensatz": order_rate("stundensatz"),
+        "tagessatz": order_rate("tagessatz"),
+        "kilometersatz": order_rate("kilometersatz"),
         "materialwert": positive_money(request.form.get("materialwert", "0")),
     }
     if not data["auftragsnummer"] or not data["kunde_id"] or not data["bezeichnung"]:
@@ -484,13 +508,29 @@ def hours_filter(entry: sqlite3.Row) -> str:
     return f"{time_hours(entry):.2f} h"
 
 
+def billable_time_totals(rows: list[sqlite3.Row]) -> dict[str, float]:
+    """Summiert Zeiteinträge gemäß der gewählten Abrechnungsart."""
+    hours = days = kilometers = 0.0
+    for row in rows:
+        billing_type = row["abrechnungsart"] or "stunden"
+        if billing_type == "keine":
+            continue
+        kilometers += float(row["kilometer"] or 0)
+        if billing_type == "tagessatz":
+            days += float(row["tage"] or 0)
+        else:
+            hours += time_hours(row)
+    return {"hours": hours, "days": days, "kilometers": kilometers}
+
+
 def order_costs(order_id: int) -> dict[str, float]:
     db = get_db()
     order = order_with_totals(order_id)
     rows = db.execute("SELECT * FROM zeiteintraege WHERE auftrag_id=? AND status != 'abgelehnt'", (order_id,)).fetchall()
-    hours = sum(time_hours(row) for row in rows)
-    days = sum(float(row["tage"] or 0) for row in rows)
-    kilometers = sum(float(row["kilometer"] or 0) for row in rows)
+    totals = billable_time_totals(rows)
+    hours = totals["hours"]
+    days = totals["days"]
+    kilometers = totals["kilometers"]
     hourly = hours * float(order["stundensatz"])
     daily = days * float(order["tagessatz"])
     travel = kilometers * float(order["kilometersatz"])
@@ -592,7 +632,7 @@ def kunden():
     search = request.args.get("q", "").strip()
     like = f"%{search}%"
     rows = get_db().execute(
-        "SELECT * FROM kunden WHERE ?='' OR name LIKE ? OR kundennummer LIKE ? OR email LIKE ? ORDER BY name",
+        "SELECT * FROM kunden WHERE ?='' OR name LIKE ? OR kundennummer LIKE ? OR email LIKE ? ORDER BY kundennummer COLLATE NOCASE",
         (search, like, like, like),
     ).fetchall()
     return render_template("kunden.html", kunden=rows, search=search)
@@ -717,7 +757,7 @@ def neuer_auftrag():
             flash(f"Auftrag konnte nicht gespeichert werden: {exc}", "danger")
         except sqlite3.IntegrityError:
             flash("Die Auftragsnummer existiert bereits. Bitte eine andere Nummer verwenden.", "danger")
-    customers = get_db().execute("SELECT id, kundennummer, name, stundensatz, tagessatz, kilometersatz FROM kunden ORDER BY name").fetchall()
+    customers = get_db().execute("SELECT id, kundennummer, name, stundensatz, tagessatz, kilometersatz FROM kunden ORDER BY kundennummer COLLATE NOCASE").fetchall()
     return render_template("auftrag_form.html", auftrag=None, kunden=customers, title="Neuer Auftrag")
 
 
@@ -752,7 +792,7 @@ def auftrag_bearbeiten(auftrag_id: int):
             flash(f"Auftrag konnte nicht gespeichert werden: {exc}", "danger")
         except sqlite3.IntegrityError:
             flash("Die Auftragsnummer existiert bereits. Bitte eine andere Nummer verwenden.", "danger")
-    customers = get_db().execute("SELECT id, kundennummer, name, stundensatz, tagessatz, kilometersatz FROM kunden ORDER BY name").fetchall()
+    customers = get_db().execute("SELECT id, kundennummer, name, stundensatz, tagessatz, kilometersatz FROM kunden ORDER BY kundennummer COLLATE NOCASE").fetchall()
     return render_template("auftrag_form.html", auftrag=order, kunden=customers, title="Auftrag bearbeiten")
 
 
@@ -794,7 +834,159 @@ def zeiten():
         open_timer = db.execute("SELECT z.*, a.auftragsnummer, a.bezeichnung FROM zeiteintraege z JOIN auftraege a ON a.id=z.auftrag_id WHERE z.mitarbeiter_id=? AND z.ende_zeit IS NULL", (current_user()["mitarbeiter_id"],)).fetchone()
     orders = db.execute("SELECT id, auftragsnummer, bezeichnung FROM auftraege WHERE status != 'abgeschlossen' ORDER BY auftragsnummer").fetchall()
     employees = db.execute("SELECT id, name FROM mitarbeiter WHERE aktiv=1 ORDER BY name").fetchall()
-    return render_template("zeiten.html", zeiteintraege=rows, orders=orders, employees=employees, filters=filters, open_timer=open_timer, statuses=TIME_STATUSES)
+    return render_template("zeiten.html", zeiteintraege=rows, orders=orders, employees=employees, filters=filters, open_timer=open_timer, statuses=TIME_STATUSES, billing_types=BILLING_TYPES, billing_labels=BILLING_LABELS)
+
+
+def format_date_de(value: str | None) -> str:
+    if not value:
+        return ""
+    try:
+        return date.fromisoformat(str(value)[:10]).strftime("%d.%m.%Y")
+    except ValueError:
+        return str(value)
+
+
+@app.template_filter("date_de")
+def date_de_filter(value: str | None) -> str:
+    return format_date_de(value)
+
+
+@app.route("/zeiten/stundenzettel", methods=["GET", "POST"])
+@login_required
+def stundenzettel():
+    db = get_db()
+    orders = db.execute(
+        "SELECT a.id, a.auftragsnummer, a.bezeichnung, a.kundenbestellnummer, a.ansprechpartner, "
+        "k.name AS kundenname, k.kundennummer FROM auftraege a JOIN kunden k ON k.id=a.kunde_id "
+        "ORDER BY a.auftragsnummer"
+    ).fetchall()
+    employees = db.execute("SELECT id, name FROM mitarbeiter WHERE aktiv=1 ORDER BY name").fetchall()
+
+    if request.method == "POST":
+        check_csrf()
+        try:
+            order_id = int(request.form["auftrag_id"])
+            order = db.execute(
+                "SELECT a.*, k.name AS kundenname, k.kundennummer FROM auftraege a "
+                "JOIN kunden k ON k.id=a.kunde_id WHERE a.id=?",
+                (order_id,),
+            ).fetchone()
+            if not order:
+                raise ValueError("Der ausgewählte Auftrag wurde nicht gefunden.")
+            selected_ids = []
+            for raw_id in request.form.getlist("entry_id"):
+                entry_id = int(raw_id)
+                if entry_id not in selected_ids:
+                    selected_ids.append(entry_id)
+            if not selected_ids:
+                raise ValueError("Bitte mindestens einen Eintrag für den Stundenzettel auswählen.")
+
+            entries = []
+            for entry_id in selected_ids:
+                row = db.execute(
+                    "SELECT z.*, m.name AS mitarbeitername FROM zeiteintraege z "
+                    "JOIN mitarbeiter m ON m.id=z.mitarbeiter_id "
+                    "WHERE z.id=? AND z.auftrag_id=? AND z.ende_zeit IS NOT NULL",
+                    (entry_id, order_id),
+                ).fetchone()
+                if not row:
+                    continue
+                start = parse_datetime(request.form.get(f"entry_{entry_id}_start") or row["start_zeit"])
+                end = parse_datetime(request.form.get(f"entry_{entry_id}_ende") or row["ende_zeit"])
+                if not start or not end:
+                    raise ValueError(f"Start- und Endzeit für Eintrag {entry_id} sind erforderlich.")
+                if datetime.fromisoformat(end) < datetime.fromisoformat(start):
+                    raise ValueError(f"Endzeit für Eintrag {entry_id} liegt vor der Startzeit.")
+                billing_type = request.form.get(f"entry_{entry_id}_abrechnungsart", row["abrechnungsart"] or "stunden")
+                if billing_type not in BILLING_TYPES:
+                    raise ValueError("Ungültige Abrechnungsart im Stundenzettel.")
+                entry = {
+                    "id": entry_id,
+                    "datum": parse_date(request.form.get(f"entry_{entry_id}_datum") or row["datum"]),
+                    "einsatzort": request.form.get(f"entry_{entry_id}_einsatzort", row["einsatzort"] or "").strip(),
+                    "start_zeit": start,
+                    "ende_zeit": end,
+                    "pause_minuten": positive_money(request.form.get(f"entry_{entry_id}_pause", row["pause_minuten"] or 0)),
+                    "beschreibung": request.form.get(f"entry_{entry_id}_beschreibung", row["beschreibung"] or "").strip(),
+                    "abrechnungsart": billing_type,
+                    "ist_reisezeit": bool(row["ist_reisezeit"]),
+                    "mitarbeitername": row["mitarbeitername"],
+                }
+                entry["stunden"] = max(0.0, (datetime.fromisoformat(end) - datetime.fromisoformat(start)).total_seconds() / 3600 - entry["pause_minuten"] / 60)
+                entries.append(entry)
+            if not entries:
+                raise ValueError("Die ausgewählten Einträge sind nicht mehr verfügbar.")
+
+            selected_employee = request.form.get("mitarbeiter_name", "").strip()
+            if not selected_employee:
+                names = sorted({entry["mitarbeitername"] for entry in entries})
+                selected_employee = names[0] if len(names) == 1 else "Mehrere Mitarbeiter"
+            pages = [entries[index:index + 18] for index in range(0, len(entries), 18)]
+            if not pages:
+                pages = [[]]
+            for page in pages:
+                page.extend([None] * (18 - len(page)))
+            totals = {
+                "stunden": sum(entry["stunden"] for entry in entries),
+                "tage": sum(1 for entry in entries if entry["abrechnungsart"] == "tagessatz"),
+            }
+            pdf_data = {
+                "order": order,
+                "pages": pages,
+                "totals": totals,
+                "anlage": request.form.get("anlage", order["bezeichnung"] or "").strip(),
+                "kontakt": request.form.get("kontakt", order["ansprechpartner"] or "").strip(),
+                "bestellnummer": request.form.get("bestellnummer", order["kundenbestellnummer"] or "").strip(),
+                "mitarbeiter_name": selected_employee,
+                "bemerkung": request.form.get("bemerkung", "").strip(),
+                "auftraggeber": request.form.get("auftraggeber", order["kundenname"] or "").strip(),
+                "auftragnehmer": request.form.get("auftragnehmer", "Karsten Automation GmbH").strip(),
+            }
+            html = render_template("stundenzettel_druck.html", **pdf_data)
+            if HTML is None:
+                return Response(html, mimetype="text/html")
+            pdf = HTML(string=html, base_url=str(BASE_DIR)).write_pdf()
+            filename = f"Stundenzettel_{order['auftragsnummer']}.pdf"
+            return send_file(io.BytesIO(pdf), mimetype="application/pdf", as_attachment=True, download_name=filename)
+        except (ValueError, KeyError, sqlite3.IntegrityError) as exc:
+            flash(f"Stundenzettel konnte nicht erzeugt werden: {exc}", "danger")
+            return redirect(url_for("stundenzettel", auftrag_id=request.form.get("auftrag_id", "")))
+
+    order_id = request.args.get("auftrag_id", type=int)
+    von = request.args.get("von", "")
+    bis = request.args.get("bis", "")
+    employee_id = request.args.get("mitarbeiter_id", type=int)
+    selected_order = next((order for order in orders if order["id"] == order_id), None)
+    rows = []
+    if selected_order:
+        query = (
+            "SELECT z.*, m.name AS mitarbeitername FROM zeiteintraege z "
+            "JOIN mitarbeiter m ON m.id=z.mitarbeiter_id WHERE z.auftrag_id=? AND z.ende_zeit IS NOT NULL"
+        )
+        params: list[Any] = [order_id]
+        if von:
+            query += " AND z.datum >= ?"
+            params.append(von)
+        if bis:
+            query += " AND z.datum <= ?"
+            params.append(bis)
+        if employee_id:
+            query += " AND z.mitarbeiter_id = ?"
+            params.append(employee_id)
+        query += " ORDER BY z.datum DESC, z.start_zeit DESC"
+        rows = db.execute(query, params).fetchall()
+    return render_template(
+        "stundenzettel.html",
+        auftraege=orders,
+        mitarbeiter=employees,
+        zeiteintraege=rows,
+        selected_order=selected_order,
+        selected_order_id=order_id,
+        selected_employee_id=employee_id,
+        von=von,
+        bis=bis,
+        billing_labels=BILLING_LABELS,
+    )
 
 
 @app.route("/zeiten/neu", methods=["POST"])
@@ -814,8 +1006,30 @@ def zeit_neu():
             raise ValueError("Der Auftrag ist nicht aktiv.")
         if end and datetime.fromisoformat(end) < datetime.fromisoformat(start):
             raise ValueError("Endzeit muss nach der Startzeit liegen.")
-        values = (order_id, employee_id, request.form.get("datum") or start[:10], start, end, positive_money(request.form.get("pause_minuten", "0")), positive_money(request.form.get("kilometer", "0")), positive_money(request.form.get("tage", "0")), request.form.get("beschreibung", "").strip(), "eingereicht")
-        db.execute("INSERT INTO zeiteintraege (auftrag_id, mitarbeiter_id, datum, start_zeit, ende_zeit, pause_minuten, kilometer, tage, beschreibung, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", values)
+        billing_type = request.form.get("abrechnungsart", "stunden")
+        if billing_type not in BILLING_TYPES:
+            raise ValueError("Ungültige Abrechnungsart.")
+        values = (
+            order_id,
+            employee_id,
+            request.form.get("datum") or start[:10],
+            start,
+            end,
+            request.form.get("einsatzort", "").strip(),
+            positive_money(request.form.get("pause_minuten", "0")),
+            positive_money(request.form.get("kilometer", "0")),
+            positive_money(request.form.get("tage", "0")),
+            billing_type,
+            1 if request.form.get("ist_reisezeit") else 0,
+            1 if request.form.get("stundenzettel_ausgeben") else 0,
+            request.form.get("beschreibung", "").strip(),
+            "eingereicht",
+        )
+        db.execute(
+            "INSERT INTO zeiteintraege (auftrag_id, mitarbeiter_id, datum, start_zeit, ende_zeit, einsatzort, pause_minuten, kilometer, tage, abrechnungsart, ist_reisezeit, stundenzettel_ausgeben, beschreibung, status) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            values,
+        )
         audit("zeiteintraege", "create", f"auftrag_id={order_id}")
         db.commit()
         flash("Zeiteintrag wurde gespeichert.", "success")
@@ -837,7 +1051,20 @@ def timer_start():
         order = get_db().execute("SELECT id FROM auftraege WHERE id=? AND status != 'abgeschlossen'", (request.form.get("auftrag_id"),)).fetchone()
         if order:
             now = datetime.now().isoformat(timespec="minutes")
-            get_db().execute("INSERT INTO zeiteintraege (auftrag_id, mitarbeiter_id, datum, start_zeit, beschreibung) VALUES (?, ?, ?, ?, ?)", (order["id"], employee_id, now[:10], now, request.form.get("beschreibung", "").strip()))
+            get_db().execute(
+                "INSERT INTO zeiteintraege (auftrag_id, mitarbeiter_id, datum, start_zeit, einsatzort, ist_reisezeit, stundenzettel_ausgeben, beschreibung) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    order["id"],
+                    employee_id,
+                    now[:10],
+                    now,
+                    request.form.get("einsatzort", "").strip(),
+                    1 if request.form.get("ist_reisezeit") else 0,
+                    1 if request.form.get("stundenzettel_ausgeben") else 0,
+                    request.form.get("beschreibung", "").strip(),
+                ),
+            )
             audit("zeiteintraege", "timer_start", f"auftrag_id={order['id']}")
             get_db().commit()
             flash("Timer gestartet.", "success")
@@ -872,6 +1099,27 @@ def zeit_status(entry_id: int):
     return redirect(request.referrer or url_for("zeiten"))
 
 
+@app.route("/zeiten/<int:entry_id>/loeschen", methods=["POST"])
+@login_required
+def zeit_loeschen(entry_id: int):
+    check_csrf()
+    db = get_db()
+    entry = db.execute("SELECT * FROM zeiteintraege WHERE id=?", (entry_id,)).fetchone()
+    if not entry:
+        abort(404)
+    user = current_user()
+    if user["rollenname"] not in {"admin", "projektleiter"} and entry["mitarbeiter_id"] != user["mitarbeiter_id"]:
+        abort(403)
+    if entry["rechnung_id"]:
+        flash("Ein abgerechneter Zeiteintrag kann nicht gelöscht werden.", "warning")
+    else:
+        db.execute("DELETE FROM zeiteintraege WHERE id=?", (entry_id,))
+        audit("zeiteintraege", "delete", f"id={entry_id}")
+        db.commit()
+        flash("Zeiteintrag wurde gelöscht.", "success")
+    return redirect(request.referrer or url_for("zeiten"))
+
+
 def invoice_lines(
     order_id: int,
     von: str | None = None,
@@ -894,9 +1142,10 @@ def invoice_lines(
         query += " AND datum <= ?"
         params.append(bis)
     rows = db.execute(query, params).fetchall()
-    hours = sum(time_hours(row) for row in rows)
-    days = sum(float(row["tage"] or 0) for row in rows)
-    kilometers = sum(float(row["kilometer"] or 0) for row in rows)
+    totals = billable_time_totals(rows)
+    hours = totals["hours"]
+    days = totals["days"]
+    kilometers = totals["kilometers"]
     hourly = hours * float(order["stundensatz"])
     daily = days * float(order["tagessatz"])
     travel = kilometers * float(order["kilometersatz"])
@@ -1204,7 +1453,7 @@ def api_times():
     if request.method == "GET":
         rows = db.execute(
             "SELECT z.id, z.auftrag_id, z.mitarbeiter_id, z.datum, z.start_zeit, z.ende_zeit, "
-            "z.pause_minuten, z.kilometer, z.tage, z.beschreibung, z.status, a.auftragsnummer "
+            "z.pause_minuten, z.kilometer, z.tage, z.abrechnungsart, z.einsatzort, z.ist_reisezeit, z.stundenzettel_ausgeben, z.beschreibung, z.status, a.auftragsnummer "
             "FROM zeiteintraege z JOIN auftraege a ON a.id=z.auftrag_id "
             "WHERE z.mitarbeiter_id=? ORDER BY z.datum DESC, z.start_zeit DESC",
             (user["mitarbeiter_id"],),
@@ -1225,9 +1474,27 @@ def api_times():
             raise ValueError("Auftrag ist nicht aktiv")
         if end and datetime.fromisoformat(end) < datetime.fromisoformat(start):
             raise ValueError("ende_zeit muss nach start_zeit liegen")
+        billing_type = str(payload.get("abrechnungsart", "stunden"))
+        if billing_type not in BILLING_TYPES:
+            raise ValueError("abrechnungsart ist ungültig")
         cur = db.execute(
-            "INSERT INTO zeiteintraege (auftrag_id, mitarbeiter_id, datum, start_zeit, ende_zeit, pause_minuten, kilometer, tage, beschreibung) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (order_id, user["mitarbeiter_id"], payload.get("datum") or start[:10], start, end, positive_money(payload.get("pause_minuten", 0)), positive_money(payload.get("kilometer", 0)), positive_money(payload.get("tage", 0)), str(payload.get("beschreibung", ""))[:2000]),
+            "INSERT INTO zeiteintraege (auftrag_id, mitarbeiter_id, datum, start_zeit, ende_zeit, einsatzort, pause_minuten, kilometer, tage, abrechnungsart, ist_reisezeit, stundenzettel_ausgeben, beschreibung) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                order_id,
+                user["mitarbeiter_id"],
+                payload.get("datum") or start[:10],
+                start,
+                end,
+                str(payload.get("einsatzort", ""))[:500],
+                positive_money(payload.get("pause_minuten", 0)),
+                positive_money(payload.get("kilometer", 0)),
+                positive_money(payload.get("tage", 0)),
+                billing_type,
+                1 if payload.get("ist_reisezeit", False) else 0,
+                1 if payload.get("stundenzettel_ausgeben", True) else 0,
+                str(payload.get("beschreibung", ""))[:2000],
+            ),
         )
         audit("zeiteintraege", "api_create", f"id={cur.lastrowid}", user_id=user["id"])
         db.commit()

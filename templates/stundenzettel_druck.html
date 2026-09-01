@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <style>
+    @page { size: A4; margin: 0; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: Arial, sans-serif; color: #111; font-size: 8.5pt; }
+    .sheet { width: 180mm; min-height: 267mm; margin: 15mm auto; page-break-after: always; }
+    .sheet:last-child { page-break-after: auto; }
+    table { width: 100%; border-collapse: collapse; }
+    .head td { height: 23mm; border: 0.35mm solid #111; vertical-align: middle; }
+    .company { width: 31%; padding: 2mm; line-height: 1.45; vertical-align: top !important; }
+    .title { width: 37%; text-align: center; font-size: 15pt; font-weight: bold; }
+    .logo-cell { width: 32%; text-align: center; }
+    .logo { width: 35mm; height: auto; }
+    .meta td { height: 6.3mm; border: 0.35mm solid #111; padding: 0.7mm 1.5mm; }
+    .meta .label { width: 14%; font-weight: bold; white-space: nowrap; }
+    .meta .value { width: 36%; }
+    .times { margin-top: 2mm; table-layout: fixed; }
+    .times th, .times td { border: 0.3mm solid #111; padding: 0.7mm 1mm; height: 7.2mm; vertical-align: middle; }
+    .times th { height: 6.5mm; font-weight: bold; text-align: center; }
+    .times .date { width: 15%; }
+    .times .place { width: 15%; }
+    .times .time { width: 8%; text-align: center; }
+    .times .pause { width: 7%; text-align: center; }
+    .times .hours { width: 7%; text-align: center; }
+    .times .billing { width: 13%; text-align: center; font-size: 7pt; }
+    .times .note { width: 27%; }
+    .times td { overflow-wrap: anywhere; }
+    .times td.center { text-align: center; }
+    .summary td { border: 0.3mm solid #111; height: 6mm; padding: 1mm 2mm; font-weight: bold; }
+    .summary-label { text-align: right; }
+    .remark { margin-top: 2mm; border: 0.3mm solid #111; height: 18mm; padding: 1.2mm 1.5mm; }
+    .signatures { margin-top: 2mm; table-layout: fixed; }
+    .signatures td { border: 0.3mm solid #111; height: 20mm; vertical-align: top; padding: 1.2mm 1.5mm; }
+    .small { font-size: 7.5pt; }
+  </style>
+</head>
+<body>
+{% for rows in pages %}
+  <section class="sheet">
+    <table class="head">
+      <tr><td class="company">Karsten Automation GmbH<br>Lise-Meitner-Str.2<br>24941 Flensburg</td><td class="title">Stundennachweis</td><td class="logo-cell"><img class="logo" src="{{ logo_uri }}" alt="Karsten Automation GmbH"></td></tr>
+    </table>
+    <table class="meta">
+      <tr><td class="label">Kunde:</td><td class="value">{{ order.kundenname }}</td><td class="label">Kunden-Nr.:</td><td class="value">{{ order.kundennummer }}</td></tr>
+      <tr><td class="label">Anlage:</td><td class="value">{{ anlage }}</td><td class="label">Auftrags-Nr.:</td><td class="value">{{ order.auftragsnummer }}</td></tr>
+      <tr><td class="label">Projekt:</td><td class="value">{{ order.bezeichnung }}</td><td class="label">Bestell-Nr.:</td><td class="value">{{ bestellnummer }}</td></tr>
+      <tr><td class="label">Kontakt:</td><td class="value">{{ kontakt }}</td><td class="label">Mitarbeiter:</td><td class="value">{{ mitarbeiter_name }}</td></tr>
+    </table>
+    <table class="times">
+      <thead><tr><th class="date">Datum</th><th class="place">Ort</th><th class="time">Beginn</th><th class="time">Ende</th><th class="pause">Pause</th><th class="hours">Std.</th><th class="billing">Abrech.</th><th class="note">Anmerkungen</th></tr></thead>
+      <tbody>
+      {% for z in rows %}
+        {% if z %}
+        <tr><td>{{ z.datum|date_de }}</td><td>{{ z.einsatzort }}</td><td class="center">{{ z.start_zeit[11:16] }}</td><td class="center">{{ z.ende_zeit[11:16] }}</td><td class="center">{{ '%.0f'|format(z.pause_minuten) }} min</td><td class="center">{{ '%.2f'|format(z.stunden) }}</td><td class="billing">{% if z.abrechnungsart == 'tagessatz' %}Tagessatz{% elif z.abrechnungsart == 'stunden' %}Stunden{% else %}keine{% endif %}</td><td>{% if z.ist_reisezeit %}Reisezeit{% if z.beschreibung %}: {% endif %}{% endif %}{{ z.beschreibung }}</td></tr>
+        {% else %}<tr><td>&nbsp;</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>{% endif %}
+      {% endfor %}
+      </tbody>
+    </table>
+    {% if loop.last %}
+    <table class="summary"><tr><td colspan="5" class="summary-label">Summe:</td><td class="center">{{ '%02d:%02d'|format(totals.stunden|int, ((totals.stunden - totals.stunden|int) * 60)|round|int) }}</td><td colspan="2" class="center">{{ totals.tage|int }} Tage</td></tr></table>
+    {% else %}<table class="summary"><tr><td colspan="8">Fortsetzung auf der nächsten Seite</td></tr></table>{% endif %}
+    <div class="remark"><strong>Bemerkung:</strong><br>{{ bemerkung }}</div>
+    <table class="signatures"><tr><td>Auftraggeber:<br><br><span class="small">{{ auftraggeber }}</span></td><td>Auftragnehmer:<br><br><span class="small">{{ auftragnehmer }}</span></td></tr></table>
+  </section>
+{% endfor %}
+</body>
+</html>

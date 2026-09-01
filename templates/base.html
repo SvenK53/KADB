@@ -10,7 +10,7 @@
   <a class="brand" href="{{ url_for('dashboard') if current_user else url_for('login') }}"><img class="brand-logo" src="{{ url_for('static', filename='KA_Logo_3.png') }}" alt="Karsten Automation GmbH"><span class="visually-hidden">KADB</span></a>
   {% if current_user %}
   <nav class="main-nav">
-    <a href="{{ url_for('dashboard') }}">Dashboard</a><a href="{{ url_for('kunden') }}">Kunden</a><a href="{{ url_for('auftraege') }}">Aufträge</a><a href="{{ url_for('zeiten') }}">Zeiterfassung</a><a href="{{ url_for('rechnungen') }}">Rechnungen</a><a href="{{ url_for('reports') }}">Reports</a>
+    <a href="{{ url_for('dashboard') }}">Dashboard</a><a href="{{ url_for('kunden') }}">Kunden</a><a href="{{ url_for('auftraege') }}">Aufträge</a><a href="{{ url_for('zeiten') }}">Zeiterfassung</a><a href="{{ url_for('stundenzettel') }}">Stundenzettel</a><a href="{{ url_for('rechnungen') }}">Rechnungen</a><a href="{{ url_for('reports') }}">Reports</a>
     {% if current_user.rollenname == 'admin' %}<a href="{{ url_for('benutzerverwaltung') }}">Administration</a>{% endif %}
   </nav>
   <div class="user-menu"><span>{{ current_user.mitarbeitername or current_user.login }}</span><form method="post" action="{{ url_for('logout') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="link-button" title="Abmelden">Abmelden</button></form></div>

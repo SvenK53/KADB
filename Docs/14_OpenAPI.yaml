@@ -96,4 +96,27 @@ components:
         pause_minuten: {type: number, minimum: 0, default: 0}
         kilometer: {type: number, minimum: 0, default: 0}
         tage: {type: number, minimum: 0, default: 0}
+        abrechnungsart: {type: string, enum: [stunden, tagessatz, keine], default: stunden}
+        einsatzort: {type: string, maxLength: 500}
+        ist_reisezeit: {type: boolean, default: false}
+        stundenzettel_ausgeben: {type: boolean, default: true}
         beschreibung: {type: string, maxLength: 2000}
+    Zeiteintrag:
+      type: object
+      properties:
+        id: {type: integer}
+        auftrag_id: {type: integer}
+        mitarbeiter_id: {type: integer}
+        datum: {type: string, format: date}
+        start_zeit: {type: string, format: date-time}
+        ende_zeit: {type: string, format: date-time, nullable: true}
+        pause_minuten: {type: number}
+        kilometer: {type: number}
+        tage: {type: number}
+        abrechnungsart: {type: string, enum: [stunden, tagessatz, keine]}
+        einsatzort: {type: string}
+        ist_reisezeit: {type: boolean}
+        stundenzettel_ausgeben: {type: boolean}
+        beschreibung: {type: string}
+        status: {type: string, enum: [offen, eingereicht, genehmigt, abgelehnt]}
+        auftragsnummer: {type: string}

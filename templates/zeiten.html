@@ -1,1 +1,62 @@
-{% extends 'base.html' %}{% block title %}Zeiterfassung{% endblock %}{% block content %}<div class="page-heading"><div><p class="eyebrow">Leistungserfassung</p><h1>Zeiterfassung</h1><p class="muted">Timer oder manuelle Start-/Endzeit je Auftrag.</p></div></div>{% if open_timer %}<section class="timer-banner"><div><strong>Timer läuft: {{ open_timer.auftragsnummer }} · {{ open_timer.bezeichnung }}</strong><span>Start {{ open_timer.start_zeit }}</span></div><form method="post" action="{{ url_for('timer_stop') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="button danger">Timer stoppen</button></form></section>{% endif %}<div class="detail-grid"><section class="card"><h2>Timer starten</h2><form method="post" action="{{ url_for('timer_start') }}" class="form-grid"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><label>Auftrag<select name="auftrag_id" required><option value="">Bitte auswählen</option>{% for a in orders %}<option value="{{ a.id }}">{{ a.auftragsnummer }} · {{ a.bezeichnung }}</option>{% endfor %}</select></label><label>Tätigkeit<input name="beschreibung"></label><button class="button primary">Timer starten</button></form></section><section class="card"><h2>Manueller Eintrag</h2><form method="post" action="{{ url_for('zeit_neu') }}" class="form-grid two"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><label>Auftrag<select name="auftrag_id" required><option value="">Bitte auswählen</option>{% for a in orders %}<option value="{{ a.id }}">{{ a.auftragsnummer }} · {{ a.bezeichnung }}</option>{% endfor %}</select></label><label>Mitarbeiter<select name="mitarbeiter_id" required>{% for m in employees %}<option value="{{ m.id }}" {% if current_user.mitarbeiter_id == m.id %}selected{% endif %}>{{ m.name }}</option>{% endfor %}</select></label><label>Datum<input type="date" name="datum" value="{{ today }}" required></label><label>Startzeit<input type="datetime-local" name="start_zeit" required></label><label>Endzeit<input type="datetime-local" name="ende_zeit"></label><label>Pause (Min.)<input type="number" step="0.01" min="0" name="pause_minuten" value="0"></label><label>Kilometer<input type="number" step="0.01" min="0" name="kilometer" value="0"></label><label>Tage<input type="number" step="0.01" min="0" name="tage" value="0"></label><label class="full">Tätigkeitsbeschreibung<textarea name="beschreibung" rows="2"></textarea></label><button class="button primary full">Eintrag speichern</button></form></section></div><section class="card"><div class="card-heading"><h2>Einträge</h2><form class="inline-form" method="get"><input type="date" name="von" value="{{ filters.von }}"><input type="date" name="bis" value="{{ filters.bis }}"><select name="status"><option value="">Alle Status</option>{% for s in statuses %}<option value="{{ s }}" {% if filters.status == s %}selected{% endif %}>{{ s }}</option>{% endfor %}</select><button class="button small">Filtern</button></form></div><div class="table-wrap"><table><thead><tr><th>Datum</th><th>Auftrag</th><th>Mitarbeiter</th><th>Start–Ende</th><th>km / Tage</th><th>Status</th><th></th></tr></thead><tbody>{% for z in zeiteintraege %}<tr><td>{{ z.datum }}</td><td>{{ z.auftragsnummer }}</td><td>{{ z.mitarbeitername }}</td><td>{{ z.start_zeit[11:] }}{% if z.ende_zeit %}–{{ z.ende_zeit[11:] }}{% else %} · läuft{% endif %}</td><td>{{ z.kilometer }} / {{ z.tage }}</td><td><span class="status {{ z.status }}">{{ z.status }}</span></td><td>{% if current_user.rollenname in ['admin','projektleiter'] and z.ende_zeit %}<form method="post" action="{{ url_for('zeit_status', entry_id=z.id) }}" class="inline-form"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><select name="status"><option value="genehmigt">Genehmigen</option><option value="abgelehnt">Ablehnen</option><option value="eingereicht">Einreichen</option></select><button class="button small">OK</button></form>{% endif %}</td></tr>{% else %}<tr><td colspan="7" class="empty">Keine Einträge im Filter.</td></tr>{% endfor %}</tbody></table></div></section>{% endblock %}
+{% extends 'base.html' %}
+{% block title %}Zeiterfassung{% endblock %}
+{% block content %}
+<div class="page-heading">
+  <div><p class="eyebrow">Leistungserfassung</p><h1>Zeiterfassung</h1><p class="muted">Arbeits- und Reisezeiten mit Einsatzort, Abrechnungsart und Stundenzettel-Ausgabe.</p></div>
+  <a class="button" href="{{ url_for('stundenzettel') }}">Stundenzettel erzeugen</a>
+</div>
+
+{% if open_timer %}
+<section class="timer-banner"><div><strong>Timer läuft: {{ open_timer.auftragsnummer }} · {{ open_timer.bezeichnung }}</strong><span>Start {{ open_timer.start_zeit }}</span></div><form method="post" action="{{ url_for('timer_stop') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="button danger">Timer stoppen</button></form></section>
+{% endif %}
+
+<div class="detail-grid">
+  <section class="card">
+    <h2>Timer starten</h2>
+    <form method="post" action="{{ url_for('timer_start') }}" class="form-grid">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label>Auftrag<select name="auftrag_id" required><option value="">Bitte auswählen</option>{% for a in orders %}<option value="{{ a.id }}">{{ a.auftragsnummer }} · {{ a.bezeichnung }}</option>{% endfor %}</select></label>
+      <label>Einsatzort<input name="einsatzort" placeholder="z. B. Flensburg / Kundenstandort"></label>
+      <label>Tätigkeit<input name="beschreibung"></label>
+      <label class="check-line"><input type="checkbox" name="ist_reisezeit"> Reisezeit</label>
+      <label class="check-line"><input type="checkbox" name="stundenzettel_ausgeben" checked> auf Stundenzettel ausgeben</label>
+      <button class="button primary">Timer starten</button>
+    </form>
+  </section>
+
+  <section class="card">
+    <h2>Manueller Eintrag</h2>
+    <form method="post" action="{{ url_for('zeit_neu') }}" class="form-grid two">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label>Auftrag<select name="auftrag_id" required><option value="">Bitte auswählen</option>{% for a in orders %}<option value="{{ a.id }}">{{ a.auftragsnummer }} · {{ a.bezeichnung }}</option>{% endfor %}</select></label>
+      <label>Mitarbeiter<select name="mitarbeiter_id" required>{% for m in employees %}<option value="{{ m.id }}" {% if current_user.mitarbeiter_id == m.id %}selected{% endif %}>{{ m.name }}</option>{% endfor %}</select></label>
+      <label>Datum<input type="date" name="datum" value="{{ today }}" required></label>
+      <label>Einsatzort<input name="einsatzort" placeholder="z. B. Kundenstandort"></label>
+      <label>Startzeit<input type="datetime-local" name="start_zeit" required></label>
+      <label>Endzeit<input type="datetime-local" name="ende_zeit"></label>
+      <label>Pause (Min.)<input type="number" step="0.01" min="0" name="pause_minuten" value="0"></label>
+      <label>Kilometer<input type="number" step="0.01" min="0" name="kilometer" value="0"></label>
+      <label>Tage bei Tagessatz<input type="number" step="0.01" min="0" name="tage" value="1"></label>
+      <fieldset class="billing-choice full"><legend>Abrechnung</legend><div class="radio-list">{% for typ in billing_types %}<label class="check-line"><input type="radio" name="abrechnungsart" value="{{ typ }}" {% if typ == 'stunden' %}checked{% endif %}> {{ billing_labels[typ] }}</label>{% endfor %}</div></fieldset>
+      <label class="check-line"><input type="checkbox" name="ist_reisezeit"> Reisezeit</label>
+      <label class="check-line"><input type="checkbox" name="stundenzettel_ausgeben" checked> auf Stundenzettel ausgeben</label>
+      <label class="full">Tätigkeitsbeschreibung<textarea name="beschreibung" rows="2"></textarea></label>
+      <button class="button primary full">Eintrag speichern</button>
+    </form>
+  </section>
+</div>
+
+<section class="card">
+  <div class="card-heading"><h2>Einträge</h2><form class="inline-form" method="get"><input type="date" name="von" value="{{ filters.von }}"><input type="date" name="bis" value="{{ filters.bis }}"><select name="status"><option value="">Alle Status</option>{% for s in statuses %}<option value="{{ s }}" {% if filters.status == s %}selected{% endif %}>{{ s }}</option>{% endfor %}<button class="button small">Filtern</button></form></div>
+  <div class="table-wrap"><table><thead><tr><th>Datum</th><th>Auftrag</th><th>Mitarbeiter</th><th>Ort</th><th>Start–Ende</th><th>Abrechnung</th><th>Art</th><th>Status</th><th>Aktionen</th></tr></thead><tbody>
+  {% for z in zeiteintraege %}
+  <tr>
+    <td>{{ z.datum|date_de }}</td><td>{{ z.auftragsnummer }}</td><td>{{ z.mitarbeitername }}</td><td>{{ z.einsatzort or '—' }}</td>
+    <td>{{ z.start_zeit[11:16] }}{% if z.ende_zeit %}–{{ z.ende_zeit[11:16] }}{% else %} · läuft{% endif %}</td>
+    <td>{{ billing_labels.get(z.abrechnungsart or 'stunden', z.abrechnungsart) }}</td><td>{% if z.ist_reisezeit %}<span class="status pausiert">Reisezeit</span>{% else %}<span class="muted">Arbeit</span>{% endif %}</td><td><span class="status {{ z.status }}">{{ z.status }}</span></td>
+    <td><div class="actions">{% if current_user.rollenname in ['admin','projektleiter'] and z.ende_zeit %}<form method="post" action="{{ url_for('zeit_status', entry_id=z.id) }}" class="inline-form"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><select name="status"><option value="genehmigt">Genehmigen</option><option value="abgelehnt">Ablehnen</option><option value="eingereicht">Einreichen</option></select><button class="button small">OK</button></form>{% endif %}{% if current_user.rollenname in ['admin','projektleiter'] or z.mitarbeiter_id == current_user.mitarbeiter_id %}<form method="post" action="{{ url_for('zeit_loeschen', entry_id=z.id) }}" onsubmit="return confirm('Diesen Zeiteintrag wirklich löschen?');"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="button small danger-outline">Löschen</button></form>{% endif %}</div></td>
+  </tr>
+  {% else %}<tr><td colspan="9" class="empty">Keine Einträge im Filter.</td></tr>{% endfor %}
+  </tbody></table></div>
+</section>
+{% endblock %}

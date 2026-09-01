@@ -1,0 +1,97 @@
+{% extends 'base.html' %}
+{% block title %}Stundenzettel{% endblock %}
+{% block content %}
+<div class="page-heading">
+  <div>
+    <p class="eyebrow">Leistungsnachweis</p>
+    <h1>Stundenzettel erzeugen</h1>
+    <p class="muted">Einträge aus der Datenbank laden, vor der Ausgabe bearbeiten und als PDF im AZN-Layout ausgeben.</p>
+  </div>
+</div>
+
+<section class="card">
+  <h2>Auftrag und Zeitraum</h2>
+  <form method="get" class="form-grid four">
+    <label>Auftrag
+      <select name="auftrag_id" required>
+        <option value="">Bitte auswählen</option>
+        {% for a in auftraege %}
+        <option value="{{ a.id }}" {% if selected_order_id == a.id %}selected{% endif %}>{{ a.auftragsnummer }} · {{ a.kundenname }} · {{ a.bezeichnung }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Von
+      <input type="date" name="von" value="{{ von }}">
+    </label>
+    <label>Bis
+      <input type="date" name="bis" value="{{ bis }}">
+    </label>
+    <label>Mitarbeiter
+      <select name="mitarbeiter_id">
+        <option value="">Alle Mitarbeiter</option>
+        {% for m in mitarbeiter %}
+        <option value="{{ m.id }}" {% if selected_employee_id == m.id %}selected{% endif %}>{{ m.name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <button class="button primary full">Einträge laden</button>
+  </form>
+</section>
+
+{% if selected_order %}
+<section class="card">
+  <div class="card-heading">
+    <div>
+      <h2>{{ selected_order.auftragsnummer }} · {{ selected_order.bezeichnung }}</h2>
+      <p class="muted">Markierte Einträge werden ausgegeben. Die Werte in der Tabelle sind nur für diesen Ausdruck editierbar und ändern nicht die Datenbank.</p>
+    </div>
+  </div>
+  {% if zeiteintraege %}
+  <form method="post" class="stundenzettel-editor">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="auftrag_id" value="{{ selected_order.id }}">
+    <div class="table-wrap">
+      <table class="timesheet-editor-table">
+        <thead><tr><th>Ausgabe</th><th>Datum</th><th>Ort</th><th>Beginn</th><th>Ende</th><th>Pause</th><th>Abrechnung</th><th>Art</th><th>Anmerkungen</th></tr></thead>
+        <tbody>
+        {% for z in zeiteintraege %}
+        <tr>
+          <td><input type="checkbox" name="entry_id" value="{{ z.id }}" {% if z.stundenzettel_ausgeben %}checked{% endif %} aria-label="Eintrag {{ z.id }} ausgeben"></td>
+          <td><input type="date" name="entry_{{ z.id }}_datum" value="{{ z.datum }}" required></td>
+          <td><input name="entry_{{ z.id }}_einsatzort" value="{{ z.einsatzort or '' }}" placeholder="Einsatzort"></td>
+          <td><input type="datetime-local" name="entry_{{ z.id }}_start" value="{{ z.start_zeit[:16] }}" required></td>
+          <td><input type="datetime-local" name="entry_{{ z.id }}_ende" value="{{ z.ende_zeit[:16] if z.ende_zeit else '' }}" required></td>
+          <td><input type="number" min="0" step="0.01" name="entry_{{ z.id }}_pause" value="{{ z.pause_minuten or 0 }}"></td>
+          <td>
+            <select name="entry_{{ z.id }}_abrechnungsart">
+              {% for typ in ['tagessatz', 'stunden', 'keine'] %}<option value="{{ typ }}" {% if (z.abrechnungsart or 'stunden') == typ %}selected{% endif %}>{{ billing_labels[typ] }}</option>{% endfor %}
+            </select>
+          </td>
+          <td>{% if z.ist_reisezeit %}<span class="status pausiert">Reisezeit</span>{% else %}<span class="muted">Arbeit</span>{% endif %}</td>
+          <td><input name="entry_{{ z.id }}_beschreibung" value="{{ z.beschreibung or '' }}"></td>
+        </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <fieldset class="timesheet-meta">
+      <legend>Kopfdaten und Unterschriften</legend>
+      <div class="form-grid two">
+        <label>Anlage<input name="anlage" value="{{ selected_order.bezeichnung }}"></label>
+        <label>Kontakt<input name="kontakt" value="{{ selected_order.ansprechpartner or '' }}"></label>
+        <label>Bestell-Nr.<input name="bestellnummer" value="{{ selected_order.kundenbestellnummer or '' }}"></label>
+        <label>Mitarbeiter<input name="mitarbeiter_name" value="{% if zeiteintraege|length == 1 %}{{ zeiteintraege[0].mitarbeitername }}{% endif %}"></label>
+        <label>Auftraggeber<input name="auftraggeber" value="{{ selected_order.kundenname }}"></label>
+        <label>Auftragnehmer<input name="auftragnehmer" value="Karsten Automation GmbH"></label>
+        <label class="full">Bemerkung<textarea name="bemerkung" rows="3"></textarea></label>
+      </div>
+    </fieldset>
+    <button class="button primary" type="submit">Stundenzettel als PDF erzeugen</button>
+  </form>
+  {% else %}
+  <p class="empty">Keine abgeschlossenen Zeiteinträge im gewählten Zeitraum gefunden.</p>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}
