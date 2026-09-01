@@ -91,6 +91,62 @@ def test_invoice_freezes_tax_rate(client):
         assert row["mwst_satz"] == 7
 
 
+def test_monthly_interim_invoice_bills_only_selected_unbilled_period(client):
+    create_admin(client)
+    create_customer(client)
+    with client.session_transaction() as session:
+        token = session["csrf_token"]
+    order = {
+        "csrf_token": token,
+        "auftragsnummer": "A-MONAT",
+        "kunde_id": "1",
+        "bezeichnung": "Langläufer",
+        "status": "offen",
+        "stundensatz": "100",
+        "tagessatz": "0",
+        "kilometersatz": "0",
+        "materialwert": "0",
+    }
+    assert client.post("/auftraege/neu", data=order).status_code == 302
+    with kadb.app.app_context():
+        db = kadb.get_db()
+        employee_id = db.execute("SELECT mitarbeiter_id FROM benutzer WHERE login='admin'").fetchone()[0]
+        db.execute(
+            "INSERT INTO zeiteintraege (auftrag_id, mitarbeiter_id, datum, start_zeit, ende_zeit, status) VALUES (1, ?, '2026-08-31', '2026-08-31T08:00', '2026-08-31T10:00', 'genehmigt')",
+            (employee_id,),
+        )
+        db.execute(
+            "INSERT INTO zeiteintraege (auftrag_id, mitarbeiter_id, datum, start_zeit, ende_zeit, status) VALUES (1, ?, '2026-09-01', '2026-09-01T08:00', '2026-09-01T12:00', 'genehmigt')",
+            (employee_id,),
+        )
+        db.commit()
+        with client.session_transaction() as session:
+            token = session["csrf_token"]
+    response = client.post(
+        "/rechnungen",
+        data={
+            "csrf_token": token,
+            "typ": "zwischenrechnung",
+            "auftrag_id": "1",
+            "abrechnungsmonat": "2026-09",
+            "datum": "2026-09-30",
+            "zahlungsziel": "14",
+        },
+        follow_redirects=True,
+    )
+    assert response.status_code == 200
+    with kadb.app.app_context():
+        db = kadb.get_db()
+        invoice = db.execute("SELECT typ, abrechnung_von, abrechnung_bis, gesamtbetrag_netto FROM rechnungen").fetchone()
+        times = db.execute("SELECT datum, rechnung_id FROM zeiteintraege ORDER BY datum").fetchall()
+        assert invoice["typ"] == "zwischenrechnung"
+        assert invoice["abrechnung_von"] == "2026-09-01"
+        assert invoice["abrechnung_bis"] == "2026-09-30"
+        assert invoice["gesamtbetrag_netto"] == 400.0
+        assert times[0]["rechnung_id"] is None
+        assert times[1]["rechnung_id"] == 1
+
+
 def test_delete_is_post_only_and_csrf_protected(client):
     create_admin(client)
     create_customer(client)

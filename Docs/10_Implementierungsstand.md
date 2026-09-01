@@ -11,8 +11,9 @@ Stand: 2026-09-01
 | Zeiterfassung | manueller Eintrag sowie Start-/Stop-Timer; Mitarbeiter, Zeitraum, Tätigkeit, Pause, Kilometer und Tage |
 | Genehmigung | Status `eingereicht`, `genehmigt`, `abgelehnt`; Freigabe durch Admin oder Projekt-Leitung |
 | Kosten | Stunden-, Tages-, Kilometer- und Materialkosten als nachvollziehbarer Netto-Roll-up |
-| Rechnungen | Erzeugung für abgeschlossene Aufträge; Netto, festgeschriebener MwSt.-Satz und Brutto in Rechnungstabelle |
+| Rechnungen | Monatliche Zwischenrechnungen für laufende Aufträge; Schlussrechnungen für abgeschlossene Aufträge; Zeitraum, festgeschriebener MwSt.-Satz und Brutto in Rechnungstabelle |
 | Exporte | CSV-/Excel-Reports, Excel-Export der Datenbanktabellen mit einem Reiter je Tabelle, XML-Rechnungsexport |
+| Gestaltung | Firmenlogo in Navigation, An-/Ersteinrichtung und Rechnungsausgabe; Farbgestaltung auf das Logo abgestimmt |
 | Import | Excel-Import im Exportformat; `INSERT OR IGNORE`, vorhandene Datensätze werden nicht überschrieben |
 | Rollen | Admin, Vertrieb, Projekt-Leiter, Buchhalter, Mitarbeiter |
 | Audit | Änderungsereignisse für zentrale Anlage, Änderung, Löschung, Login, Timer und Status |

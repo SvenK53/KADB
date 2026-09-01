@@ -1,1 +1,38 @@
-<!doctype html><html lang="de"><head><meta charset="utf-8"><style>body{font-family:Arial,sans-serif;color:#1e293b;font-size:12px;margin:42px}h1{font-size:26px;color:#0f766e}.head{display:flex;justify-content:space-between;border-bottom:3px solid #0f766e;padding-bottom:18px}.address{margin:55px 0 35px}.meta{float:right;text-align:right}.totals{width:280px;margin:25px 0 0 auto}.totals div{display:flex;justify-content:space-between;padding:5px;border-bottom:1px solid #ddd}.totals .grand{font-size:15px;border-top:2px solid #0f766e}</style></head><body><div class="head"><div><strong>KADB</strong><br>Karsten Automation</div><div class="meta"><h1>RECHNUNG</h1>{{ rechnung.rechnungsnummer }}<br>Datum: {{ rechnung.datum }}<br>Fällig: {{ rechnung.faellig_am or '—' }}</div></div><div class="address"><strong>Rechnung an</strong><br>{{ rechnung.name }}<br>{{ rechnung.strasse }}<br>{{ rechnung.plz }} {{ rechnung.ort }}</div><h2>Auftrag {{ rechnung.auftragsnummer }} · {{ rechnung.bezeichnung }}</h2><table width="100%" cellspacing="0" cellpadding="8" border="1"><thead><tr><th align="left">Position</th><th align="right">Menge</th><th align="right">Einzelpreis netto</th><th align="right">Betrag netto</th></tr></thead><tbody>{% for p in positionen %}<tr><td>{{ p.bezeichnung }}</td><td align="right">{{ '%.2f'|format(p.menge) }}</td><td align="right">{{ '%.2f'|format(p.einzelpreis_netto) }} €</td><td align="right">{{ '%.2f'|format(p.betrag_netto) }} €</td></tr>{% endfor %}</tbody></table><div class="totals"><div><span>Netto</span><span>{{ '%.2f'|format(rechnung.gesamtbetrag_netto) }} €</span></div><div><span>MwSt. ({{ '%.2f'|format(rechnung.mwst_satz) }} %)</span><span>{{ '%.2f'|format(rechnung.gesamtbetrag_brutto - rechnung.gesamtbetrag_netto) }} €</span></div><div class="grand"><strong>Brutto</strong><strong>{{ '%.2f'|format(rechnung.gesamtbetrag_brutto) }} €</strong></div></div></body></html>
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <style>
+    body { font-family: Arial, sans-serif; color: #172033; font-size: 12px; margin: 42px; }
+    h1 { font-size: 26px; color: #315a9b; }
+    h2 { color: #1e3f78; margin-top: 30px; }
+    .head { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 3px solid #315a9b; padding-bottom: 18px; }
+    .logo { width: 190px; height: auto; }
+    .meta { float: right; text-align: right; }
+    .address { margin: 55px 0 35px; }
+    .period { background: #edf3fb; border-left: 3px solid #315a9b; padding: 9px 12px; margin: 18px 0 28px; }
+    table { border-collapse: collapse; }
+    th { background: #edf3fb; color: #1e3f78; }
+    th, td { border-bottom: 1px solid #dbe3ef; padding: 8px; }
+    .totals { width: 280px; margin: 25px 0 0 auto; }
+    .totals div { display: flex; justify-content: space-between; padding: 5px; border-bottom: 1px solid #dbe3ef; }
+    .totals .grand { font-size: 15px; border-top: 2px solid #315a9b; }
+  </style>
+</head>
+<body>
+  <div class="head">
+    <img class="logo" src="{{ logo_uri }}" alt="Karsten Automation GmbH">
+    <div class="meta">
+      <h1>{% if rechnung.typ == 'zwischenrechnung' %}ZWISCHENRECHNUNG{% else %}SCHLUSSRECHNUNG{% endif %}</h1>
+      {{ rechnung.rechnungsnummer }}<br>
+      Datum: {{ rechnung.datum }}<br>
+      Fällig: {{ rechnung.faellig_am or '—' }}
+    </div>
+  </div>
+  <div class="address"><strong>Rechnung an</strong><br>{{ rechnung.name }}<br>{{ rechnung.strasse }}<br>{{ rechnung.plz }} {{ rechnung.ort }}</div>
+  <div class="period"><strong>Abrechnungszeitraum:</strong> {% if rechnung.abrechnung_von and rechnung.abrechnung_bis %}{{ rechnung.abrechnung_von }} bis {{ rechnung.abrechnung_bis }}{% else %}Gesamter Auftrag{% endif %}</div>
+  <h2>Auftrag {{ rechnung.auftragsnummer }} · {{ rechnung.bezeichnung }}</h2>
+  <table width="100%"><thead><tr><th align="left">Position</th><th align="right">Menge</th><th align="right">Einzelpreis netto</th><th align="right">Betrag netto</th></tr></thead><tbody>{% for p in positionen %}<tr><td>{{ p.bezeichnung }}</td><td align="right">{{ '%.2f'|format(p.menge) }}</td><td align="right">{{ '%.2f'|format(p.einzelpreis_netto) }} €</td><td align="right">{{ '%.2f'|format(p.betrag_netto) }} €</td></tr>{% endfor %}</tbody></table>
+  <div class="totals"><div><span>Netto</span><span>{{ '%.2f'|format(rechnung.gesamtbetrag_netto) }} €</span></div><div><span>MwSt. ({{ '%.2f'|format(rechnung.mwst_satz) }} %)</span><span>{{ '%.2f'|format(rechnung.gesamtbetrag_brutto - rechnung.gesamtbetrag_netto) }} €</span></div><div class="grand"><strong>Brutto</strong><strong>{{ '%.2f'|format(rechnung.gesamtbetrag_brutto) }} €</strong></div></div>
+</body>
+</html>

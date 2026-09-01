@@ -1,5 +1,5 @@
 {% extends 'base.html' %}{% block title %}Anmelden{% endblock %}{% block content %}
-<div class="auth-wrap"><section class="auth-card"><div class="brand large"><span class="brand-mark">K</span><span>KADB</span></div><h1>Anmelden</h1><p class="muted">Kunden- und Auftragsdatenbank</p>
+<div class="auth-wrap"><section class="auth-card"><div class="brand large"><img class="brand-logo" src="{{ url_for('static', filename='KA_Logo_3.png') }}" alt="Karsten Automation GmbH"></div><h1>Anmelden</h1><p class="muted">Kunden- und Auftragsdatenbank</p>
 <form method="post" class="form-grid"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><label>Login<input name="login" required autocomplete="username"></label><label>Passwort<input type="password" name="password" required autocomplete="current-password"></label><button class="button primary wide">Anmelden</button></form>
 {% if not user_count %}<p class="hint">Noch kein Benutzer eingerichtet? <a href="{{ url_for('setup') }}">Erstkonfiguration starten</a></p>{% endif %}</section></div>
 {% endblock %}

@@ -1,1 +1,73 @@
-{% extends 'base.html' %}{% block title %}Rechnungen{% endblock %}{% block content %}<div class="page-heading"><div><p class="eyebrow">Abrechnung</p><h1>Rechnungen</h1><p class="muted">Rechnungsdaten mit festgeschriebenem Steuersatz.</p></div></div><section class="card"><h2>Rechnung erzeugen</h2><p class="hint">Es werden nur abgeschlossene Aufträge angeboten. Vor der Rechnungserzeugung sollten die Zeiteinträge geprüft und genehmigt sein.</p><form method="post" class="form-grid four"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><label>Auftrag<select name="auftrag_id" required><option value="">Bitte auswählen</option>{% for a in auftraege %}<option value="{{ a.id }}">{{ a.auftragsnummer }} · {{ a.kundenname }} · {{ a.bezeichnung }}</option>{% endfor %}</select></label><label>Rechnungsdatum<input type="date" name="datum" value="{{ today }}"></label><label>Zahlungsziel (Tage)<input type="number" min="0" name="zahlungsziel" value="14"></label><label>Rechnungsnummer<input name="rechnungsnummer" placeholder="automatisch"></label><button class="button primary">Rechnung erzeugen</button></form></section><section class="card"><div class="card-heading"><h2>Rechnungen</h2></div><div class="table-wrap"><table><thead><tr><th>Nummer</th><th>Datum</th><th>Kunde</th><th>Auftrag</th><th>Netto</th><th>MwSt.</th><th>Brutto</th><th></th></tr></thead><tbody>{% for r in rechnungen %}<tr><td><a href="{{ url_for('rechnung_detail', invoice_id=r.id) }}">{{ r.rechnungsnummer }}</a></td><td>{{ r.datum }}</td><td>{{ r.kundenname }}</td><td>{{ r.auftragsnummer }}</td><td>{{ format_euro(r.gesamtbetrag_netto) }}</td><td>{{ '%.2f'|format(r.mwst_satz) }} %</td><td><strong>{{ format_euro(r.gesamtbetrag_brutto) }}</strong></td><td><a class="button small" href="{{ url_for('rechnung_pdf', invoice_id=r.id) }}">PDF</a> <a class="button small" href="{{ url_for('rechnung_xml', invoice_id=r.id) }}">XML</a></td></tr>{% else %}<tr><td colspan="8" class="empty">Noch keine Rechnungen.</td></tr>{% endfor %}</tbody></table></div></section>{% endblock %}
+{% extends 'base.html' %}
+{% block title %}Rechnungen{% endblock %}
+{% block content %}
+<div class="page-heading">
+  <div>
+    <p class="eyebrow">Abrechnung</p>
+    <h1>Rechnungen</h1>
+    <p class="muted">Monatliche Zwischenrechnungen für laufende Aufträge und Schlussrechnungen nach Abschluss.</p>
+  </div>
+</div>
+
+<section class="card">
+  <h2>Rechnung erzeugen</h2>
+  <p class="hint">Bei einer Zwischenrechnung wird ausschließlich der gewählte Monat mit noch nicht abgerechneten, abgeschlossenen Zeiteinträgen berücksichtigt. Material wird mit der Schlussrechnung abgerechnet.</p>
+  <form method="post" class="form-grid four">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label>Rechnungsart
+      <select name="typ" required>
+        <option value="zwischenrechnung">Zwischenrechnung – Monatsabrechnung</option>
+        <option value="schlussrechnung">Schlussrechnung</option>
+      </select>
+    </label>
+    <label>Auftrag
+      <select name="auftrag_id" required>
+        <option value="">Bitte auswählen</option>
+        {% for a in auftraege %}
+        <option value="{{ a.id }}">{{ a.auftragsnummer }} · {{ a.kundenname }} · {{ a.bezeichnung }} ({{ a.status }})</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Abrechnungsmonat
+      <input type="month" name="abrechnungsmonat" value="{{ current_month }}">
+    </label>
+    <label>Rechnungsdatum
+      <input type="date" name="datum" value="{{ today }}">
+    </label>
+    <label>Zahlungsziel (Tage)
+      <input type="number" min="0" name="zahlungsziel" value="14">
+    </label>
+    <label>Rechnungsnummer
+      <input name="rechnungsnummer" placeholder="automatisch">
+    </label>
+    <button class="button primary">Rechnung erzeugen</button>
+  </form>
+</section>
+
+<section class="card">
+  <div class="card-heading"><h2>Rechnungen</h2></div>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Nummer</th><th>Art</th><th>Abrechnungszeitraum</th><th>Datum</th><th>Kunde</th><th>Auftrag</th><th>Netto</th><th>MwSt.</th><th>Brutto</th><th></th></tr></thead>
+      <tbody>
+      {% for r in rechnungen %}
+      <tr>
+        <td><a href="{{ url_for('rechnung_detail', invoice_id=r.id) }}">{{ r.rechnungsnummer }}</a></td>
+        <td>{% if r.typ == 'zwischenrechnung' %}<span class="status eingereicht">Zwischenrechnung</span>{% else %}<span class="status abgeschlossen">Schlussrechnung</span>{% endif %}</td>
+        <td>{% if r.abrechnung_von and r.abrechnung_bis %}{{ r.abrechnung_von }} bis {{ r.abrechnung_bis }}{% else %}Gesamtauftrag{% endif %}</td>
+        <td>{{ r.datum }}</td>
+        <td>{{ r.kundenname }}</td>
+        <td>{{ r.auftragsnummer }}</td>
+        <td>{{ format_euro(r.gesamtbetrag_netto) }}</td>
+        <td>{{ '%.2f'|format(r.mwst_satz) }} %</td>
+        <td><strong>{{ format_euro(r.gesamtbetrag_brutto) }}</strong></td>
+        <td><a class="button small" href="{{ url_for('rechnung_pdf', invoice_id=r.id) }}">PDF</a> <a class="button small" href="{{ url_for('rechnung_xml', invoice_id=r.id) }}">XML</a></td>
+      </tr>
+      {% else %}
+      <tr><td colspan="10" class="empty">Noch keine Rechnungen.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

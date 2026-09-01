@@ -9,8 +9,9 @@ KADB ist eine schlanke Flask-Webanwendung für Kundenstammdaten, Aufträge, Arbe
 - Netto-Stunden-, Tages- und Kilometersätze sowie Materialwert
 - manuelle Zeiterfassung und Start/Stop-Timer
 - Genehmigung von Zeiteinträgen durch Projekt-Leitung oder Administration
-- Kosten-Roll-up und Rechnungserzeugung mit eingefrorenem Steuersatz
+- Kosten-Roll-up, monatliche Zwischenrechnungen und Schlussrechnung mit eingefrorenem Steuersatz
 - PDF-Rechnung (wenn WeasyPrint installiert) und XML-Export
+- Firmenlogo und abgestimmtes Blau-/Weiß-Design
 - CSV-/Excel-Reports sowie Excel-Import/-Export aller freigegebenen Tabellen
 - Rollen: Admin, Vertrieb, Projekt-Leiter, Buchhalter, Mitarbeiter
 - CSRF-Schutz für Formulare, Passwort-Hashing, Audit-Log und API-Key-Endpunkt

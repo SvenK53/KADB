@@ -138,6 +138,7 @@ CREATE TABLE IF NOT EXISTS zeiteintraege (
     start_zeit TEXT NOT NULL,
     ende_zeit TEXT,
     pause_minuten REAL NOT NULL DEFAULT 0.0,
+    rechnung_id INTEGER,
     kilometer REAL NOT NULL DEFAULT 0.0,
     tage REAL NOT NULL DEFAULT 0.0,
     beschreibung TEXT NOT NULL DEFAULT '',
@@ -153,6 +154,9 @@ CREATE TABLE IF NOT EXISTS rechnungen (
     auftrag_id INTEGER NOT NULL,
     datum TEXT NOT NULL,
     faellig_am TEXT,
+    typ TEXT NOT NULL DEFAULT 'schlussrechnung',
+    abrechnung_von TEXT,
+    abrechnung_bis TEXT,
     gesamtbetrag_netto REAL NOT NULL,
     mwst_satz REAL NOT NULL,
     gesamtbetrag_brutto REAL NOT NULL,
@@ -259,7 +263,18 @@ def init_database() -> None:
         )
         add_missing_columns(
             "zeiteintraege",
-            {"updated_at": "TEXT NOT NULL DEFAULT ''"},
+            {
+                "updated_at": "TEXT NOT NULL DEFAULT ''",
+                "rechnung_id": "INTEGER",
+            },
+        )
+        add_missing_columns(
+            "rechnungen",
+            {
+                "typ": "TEXT NOT NULL DEFAULT 'schlussrechnung'",
+                "abrechnung_von": "TEXT",
+                "abrechnung_bis": "TEXT",
+            },
         )
 
         # Falls alte Daten keine Nummer haben, werden sie eindeutig nummeriert.
@@ -304,6 +319,21 @@ def parse_datetime(value: str | None) -> str | None:
         raise ValueError("Bitte Datum und Uhrzeit im gültigen Format eingeben.")
 
 
+def month_range(value: str | None) -> tuple[str, str]:
+    """Liefert den ersten und letzten Tag eines Monatsfeldes (YYYY-MM)."""
+    if not value:
+        raise ValueError("Für eine Zwischenrechnung muss ein Abrechnungsmonat angegeben werden.")
+    try:
+        first = date.fromisoformat(f"{value}-01")
+    except ValueError:
+        raise ValueError("Bitte einen gültigen Abrechnungsmonat auswählen.")
+    if first.month == 12:
+        next_month = date(first.year + 1, 1, 1)
+    else:
+        next_month = date(first.year, first.month + 1, 1)
+    return first.isoformat(), (next_month - timedelta(days=1)).isoformat()
+
+
 def get_role_id(name: str) -> int:
     row = get_db().execute("SELECT id FROM rollen WHERE name = ?", (name,)).fetchone()
     if not row:
@@ -332,6 +362,7 @@ def inject_globals() -> dict[str, Any]:
     return {
         "current_user": current_user(),
         "today": date.today().isoformat(),
+        "logo_uri": (BASE_DIR / "static" / "KA_Logo_3.png").as_uri(),
         "role_label": lambda value: ROLE_NAMES.get(value, value),
         "format_euro": lambda value: f"{float(value or 0):,.2f} €".replace(",", "X").replace(".", ",").replace("X", "."),
     }
@@ -841,20 +872,44 @@ def zeit_status(entry_id: int):
     return redirect(request.referrer or url_for("zeiten"))
 
 
-def invoice_lines(order_id: int) -> list[tuple[str, float, float, float]]:
+def invoice_lines(
+    order_id: int,
+    von: str | None = None,
+    bis: str | None = None,
+    include_material: bool = False,
+) -> tuple[list[tuple[str, float, float, float]], list[int]]:
+    """Ermittelt noch nicht abgerechnete Positionen und die zugehörigen Zeiten."""
     db = get_db()
     order = order_with_totals(order_id)
-    costs = order_costs(order_id)
+    query = (
+        "SELECT * FROM zeiteintraege "
+        "WHERE auftrag_id=? AND status != 'abgelehnt' "
+        "AND ende_zeit IS NOT NULL AND rechnung_id IS NULL"
+    )
+    params: list[Any] = [order_id]
+    if von:
+        query += " AND datum >= ?"
+        params.append(von)
+    if bis:
+        query += " AND datum <= ?"
+        params.append(bis)
+    rows = db.execute(query, params).fetchall()
+    hours = sum(time_hours(row) for row in rows)
+    days = sum(float(row["tage"] or 0) for row in rows)
+    kilometers = sum(float(row["kilometer"] or 0) for row in rows)
+    hourly = hours * float(order["stundensatz"])
+    daily = days * float(order["tagessatz"])
+    travel = kilometers * float(order["kilometersatz"])
     lines: list[tuple[str, float, float, float]] = []
-    if costs["hours"]:
-        lines.append(("Arbeitszeit", costs["hours"], float(order["stundensatz"]), costs["hourly"]))
-    if costs["days"]:
-        lines.append(("Tageseinheiten", costs["days"], float(order["tagessatz"]), costs["daily"]))
-    if costs["kilometers"]:
-        lines.append(("Fahrtkilometer", costs["kilometers"], float(order["kilometersatz"]), costs["travel"]))
-    if costs["material"]:
-        lines.append(("Material", 1.0, costs["material"], costs["material"]))
-    return lines
+    if hours:
+        lines.append(("Arbeitszeit", hours, float(order["stundensatz"]), round(hourly, 2)))
+    if days:
+        lines.append(("Tageseinheiten", days, float(order["tagessatz"]), round(daily, 2)))
+    if kilometers:
+        lines.append(("Fahrtkilometer", kilometers, float(order["kilometersatz"]), round(travel, 2)))
+    if include_material and float(order["materialwert"]):
+        lines.append(("Material", 1.0, float(order["materialwert"]), round(float(order["materialwert"]), 2)))
+    return lines, [int(row["id"]) for row in rows]
 
 
 @app.route("/rechnungen", methods=["GET", "POST"])
@@ -865,28 +920,70 @@ def rechnungen():
         check_csrf()
         try:
             order_id = int(request.form["auftrag_id"])
+            invoice_type = request.form.get("typ", "schlussrechnung")
+            if invoice_type not in {"zwischenrechnung", "schlussrechnung"}:
+                raise ValueError("Ungültige Rechnungsart.")
             order = order_with_totals(order_id)
-            if not order or order["status"] != "abgeschlossen":
-                raise ValueError("Rechnungen können nur für abgeschlossene Aufträge erzeugt werden.")
-            lines = invoice_lines(order_id)
+            if not order:
+                raise ValueError("Der ausgewählte Auftrag wurde nicht gefunden.")
+
+            if invoice_type == "zwischenrechnung":
+                von, bis = month_range(request.form.get("abrechnungsmonat"))
+                include_material = False
+            else:
+                if order["status"] != "abgeschlossen":
+                    raise ValueError("Eine Schlussrechnung kann nur für abgeschlossene Aufträge erzeugt werden.")
+                if db.execute("SELECT 1 FROM rechnungen WHERE auftrag_id=? AND typ='schlussrechnung'", (order_id,)).fetchone():
+                    raise ValueError("Für diesen Auftrag existiert bereits eine Schlussrechnung.")
+                von = bis = None
+                include_material = True
+
+            lines, entry_ids = invoice_lines(order_id, von, bis, include_material=include_material)
+            if not lines:
+                raise ValueError("Für den gewählten Zeitraum sind keine noch nicht abgerechneten Positionen vorhanden.")
             net = round(sum(line[3] for line in lines), 2)
             tax = float(order["steuersatz"])
             gross = round(net * (1 + tax / 100), 2)
             invoice_date = parse_date(request.form.get("datum")) or date.today().isoformat()
             due = date.fromisoformat(invoice_date) + timedelta(days=int(request.form.get("zahlungsziel", "14")))
-            number = request.form.get("rechnungsnummer", "").strip() or f"R-{date.today():%Y%m%d}-{order_id:04d}"
-            cur = db.execute("INSERT INTO rechnungen (rechnungsnummer, auftrag_id, datum, faellig_am, gesamtbetrag_netto, mwst_satz, gesamtbetrag_brutto) VALUES (?, ?, ?, ?, ?, ?, ?)", (number, order_id, invoice_date, due.isoformat(), net, tax, gross))
+            base_number = request.form.get("rechnungsnummer", "").strip()
+            if not base_number:
+                base_number = (
+                    f"ZR-{von[:7].replace('-', '')}-{order_id:04d}"
+                    if invoice_type == "zwischenrechnung"
+                    else f"R-{invoice_date.replace('-', '')}-{order_id:04d}"
+                )
+            number = base_number
+            suffix = 2
+            while db.execute("SELECT 1 FROM rechnungen WHERE rechnungsnummer=?", (number,)).fetchone():
+                number = f"{base_number}-{suffix}"
+                suffix += 1
+            cur = db.execute(
+                "INSERT INTO rechnungen (rechnungsnummer, auftrag_id, datum, faellig_am, typ, abrechnung_von, abrechnung_bis, gesamtbetrag_netto, mwst_satz, gesamtbetrag_brutto) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (number, order_id, invoice_date, due.isoformat(), invoice_type, von, bis, net, tax, gross),
+            )
             invoice_id = cur.lastrowid
             for label, quantity, price, amount in lines:
-                db.execute("INSERT INTO rechnung_positionen (rechnung_id, bezeichnung, menge, einzelpreis_netto, betrag_netto) VALUES (?, ?, ?, ?, ?)", (invoice_id, label, quantity, price, amount))
+                db.execute(
+                    "INSERT INTO rechnung_positionen (rechnung_id, bezeichnung, menge, einzelpreis_netto, betrag_netto) VALUES (?, ?, ?, ?, ?)",
+                    (invoice_id, label, quantity, price, amount),
+                )
+            if entry_ids:
+                placeholders = ",".join("?" for _ in entry_ids)
+                db.execute(
+                    f"UPDATE zeiteintraege SET rechnung_id=?, updated_at=CURRENT_TIMESTAMP WHERE id IN ({placeholders})",
+                    (invoice_id, *entry_ids),
+                )
             audit("rechnungen", "create", number)
             db.commit()
-            flash("Rechnung wurde erzeugt.", "success")
+            flash("Zwischenrechnung wurde erzeugt." if invoice_type == "zwischenrechnung" else "Schlussrechnung wurde erzeugt.", "success")
         except (ValueError, KeyError, sqlite3.IntegrityError) as exc:
+            db.rollback()
             flash(f"Rechnung konnte nicht erzeugt werden: {exc}", "danger")
     invoices = db.execute("SELECT r.*, a.auftragsnummer, a.bezeichnung, k.name AS kundenname FROM rechnungen r JOIN auftraege a ON a.id=r.auftrag_id JOIN kunden k ON k.id=a.kunde_id ORDER BY r.datum DESC, r.id DESC").fetchall()
-    completed = db.execute("SELECT a.id, a.auftragsnummer, a.bezeichnung, k.name AS kundenname FROM auftraege a JOIN kunden k ON k.id=a.kunde_id WHERE a.status='abgeschlossen' ORDER BY a.auftragsnummer").fetchall()
-    return render_template("rechnungen.html", rechnungen=invoices, auftraege=completed)
+    orders = db.execute("SELECT a.id, a.auftragsnummer, a.status, a.bezeichnung, k.name AS kundenname FROM auftraege a JOIN kunden k ON k.id=a.kunde_id ORDER BY a.auftragsnummer").fetchall()
+    return render_template("rechnungen.html", rechnungen=invoices, auftraege=orders, current_month=date.today().strftime("%Y-%m"))
 
 
 @app.route("/rechnungen/<int:invoice_id>")

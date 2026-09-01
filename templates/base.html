@@ -7,7 +7,7 @@
 </head>
 <body>
 <header class="topbar">
-  <a class="brand" href="{{ url_for('dashboard') if current_user else url_for('login') }}"><span class="brand-mark">K</span><span>KADB</span></a>
+  <a class="brand" href="{{ url_for('dashboard') if current_user else url_for('login') }}"><img class="brand-logo" src="{{ url_for('static', filename='KA_Logo_3.png') }}" alt="Karsten Automation GmbH"><span class="visually-hidden">KADB</span></a>
   {% if current_user %}
   <nav class="main-nav">
     <a href="{{ url_for('dashboard') }}">Dashboard</a><a href="{{ url_for('kunden') }}">Kunden</a><a href="{{ url_for('auftraege') }}">Aufträge</a><a href="{{ url_for('zeiten') }}">Zeiterfassung</a><a href="{{ url_for('rechnungen') }}">Rechnungen</a><a href="{{ url_for('reports') }}">Reports</a>
@@ -20,6 +20,6 @@
   {% with messages = get_flashed_messages(with_categories=true) %}{% if messages %}<div class="flash-stack">{% for category, message in messages %}<div class="flash {{ category }}">{{ message }}</div>{% endfor %}</div>{% endif %}{% endwith %}
   {% block content %}{% endblock %}
 </main>
-<footer class="footer">KADB · Entwicklungsstand · Python/Flask/SQLite</footer>
+<footer class="footer">Karsten Automation GmbH · KADB · Entwicklungsstand</footer>
 </body>
 </html>
