@@ -217,21 +217,51 @@ def init_database() -> None:
                 (key, label),
             )
         # Migration für Datenbanken aus dem bisherigen Prototyp.
-        existing = {row[1] for row in db.execute("PRAGMA table_info(kunden)")}
-        migrations = {
-            "kundennummer": "TEXT",
-            "strasse": "TEXT NOT NULL DEFAULT ''",
-            "plz": "TEXT NOT NULL DEFAULT ''",
-            "ort": "TEXT NOT NULL DEFAULT ''",
-            "land": "TEXT NOT NULL DEFAULT 'Deutschland'",
-            "zahlungsbedingungen": "TEXT NOT NULL DEFAULT ''",
-            "stundensatz": "REAL NOT NULL DEFAULT 0.0",
-            "tagessatz": "REAL NOT NULL DEFAULT 0.0",
-            "kilometersatz": "REAL NOT NULL DEFAULT 0.0",
-        }
-        for column, definition in migrations.items():
-            if column not in existing:
-                db.execute(f"ALTER TABLE kunden ADD COLUMN {column} {definition}")
+        # SQLite erlaubt bei ALTER TABLE ADD COLUMN keinen nicht-konstanten
+        # Default wie CURRENT_TIMESTAMP. Deshalb werden Zeitstempel zunächst
+        # mit einem leeren Textwert ergänzt und anschließend gesetzt.
+        def add_missing_columns(table: str, definitions: dict[str, str]) -> None:
+            existing = {row[1] for row in db.execute(f"PRAGMA table_info({table})")}
+            for column, definition in definitions.items():
+                if column not in existing:
+                    db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+                    existing.add(column)
+                if column in {"created_at", "updated_at"}:
+                    db.execute(
+                        f"UPDATE {table} SET {column}=CURRENT_TIMESTAMP "
+                        f"WHERE {column} IS NULL OR {column}=''"
+                    )
+
+        add_missing_columns(
+            "kunden",
+            {
+                "kundennummer": "TEXT",
+                "strasse": "TEXT NOT NULL DEFAULT ''",
+                "plz": "TEXT NOT NULL DEFAULT ''",
+                "ort": "TEXT NOT NULL DEFAULT ''",
+                "land": "TEXT NOT NULL DEFAULT 'Deutschland'",
+                "zahlungsbedingungen": "TEXT NOT NULL DEFAULT ''",
+                "stundensatz": "REAL NOT NULL DEFAULT 0.0",
+                "tagessatz": "REAL NOT NULL DEFAULT 0.0",
+                "kilometersatz": "REAL NOT NULL DEFAULT 0.0",
+                "created_at": "TEXT NOT NULL DEFAULT ''",
+                "updated_at": "TEXT NOT NULL DEFAULT ''",
+            },
+        )
+        # Ältere KADB-Versionen enthielten bei Aufträgen noch keine
+        # Zeitstempel. Das Dashboard sortiert nach updated_at.
+        add_missing_columns(
+            "auftraege",
+            {
+                "created_at": "TEXT NOT NULL DEFAULT ''",
+                "updated_at": "TEXT NOT NULL DEFAULT ''",
+            },
+        )
+        add_missing_columns(
+            "zeiteintraege",
+            {"updated_at": "TEXT NOT NULL DEFAULT ''"},
+        )
+
         # Falls alte Daten keine Nummer haben, werden sie eindeutig nummeriert.
         db.execute(
             "UPDATE kunden SET kundennummer = 'K-' || printf('%05d', id) "
