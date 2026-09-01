@@ -1,0 +1,1 @@
+{% extends 'base.html' %}{% block title %}Fehler {{ code }}{% endblock %}{% block content %}<section class="card error-card"><div class="error-code">{{ code }}</div><h1>{{ message }}</h1><a class="button primary" href="{{ url_for('dashboard') if current_user else url_for('login') }}">Zurück</a></section>{% endblock %}

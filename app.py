@@ -1,571 +1,1129 @@
+from __future__ import annotations
+
+import csv
+import hashlib
+import io
+import json
+import os
+import secrets
 import sqlite3
+import xml.etree.ElementTree as ET
+from datetime import date, datetime, timedelta
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from functools import wraps
 from pathlib import Path
+from typing import Any
 
-from flask import Flask, redirect, render_template, request, url_for
+from flask import (
+    Flask,
+    Response,
+    abort,
+    flash,
+    g,
+    jsonify,
+    redirect,
+    render_template,
+    request,
+    send_file,
+    session,
+    url_for,
+)
+from werkzeug.security import check_password_hash, generate_password_hash
 
+try:
+    from openpyxl import Workbook, load_workbook
+except ImportError:  # Excel-Funktionen liefern eine klare Fehlermeldung, falls optional nicht installiert.
+    Workbook = None
+    load_workbook = None
 
-app = Flask(__name__)
+try:
+    from weasyprint import HTML
+except ImportError:
+    HTML = None
+
 
 BASE_DIR = Path(__file__).resolve().parent
-DATABASE = BASE_DIR / "kadb.sqlite3"
+DATABASE = Path(os.environ.get("KADB_DATABASE", BASE_DIR / "kadb.sqlite3"))
+SECRET_KEY = os.environ.get("KADB_SECRET_KEY", "")
+
+app = Flask(__name__)
+app.config.update(
+    SECRET_KEY=SECRET_KEY or secrets.token_hex(32),
+    MAX_CONTENT_LENGTH=16 * 1024 * 1024,
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+    SESSION_COOKIE_SECURE=os.environ.get("KADB_SECURE_COOKIE", "0") == "1",
+)
+
+ROLE_NAMES = {
+    "admin": "Admin",
+    "vertrieb": "Vertrieb",
+    "projektleiter": "Projekt-Leiter",
+    "buchhalter": "Buchhalter",
+    "mitarbeiter": "Mitarbeiter",
+}
+ORDER_STATUSES = ("offen", "pausiert", "abgeschlossen")
+TIME_STATUSES = ("eingereicht", "genehmigt", "abgelehnt")
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS rollen (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE,
+    beschreibung TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS mitarbeiter (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    email TEXT NOT NULL DEFAULT '',
+    rolle TEXT NOT NULL DEFAULT 'mitarbeiter',
+    aktiv INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS benutzer (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    login TEXT NOT NULL UNIQUE,
+    passwort_hash TEXT NOT NULL,
+    rolle_id INTEGER NOT NULL,
+    mitarbeiter_id INTEGER,
+    api_token_hash TEXT,
+    aktiv INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (rolle_id) REFERENCES rollen(id),
+    FOREIGN KEY (mitarbeiter_id) REFERENCES mitarbeiter(id)
+);
+CREATE TABLE IF NOT EXISTS kunden (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kundennummer TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    strasse TEXT NOT NULL DEFAULT '',
+    plz TEXT NOT NULL DEFAULT '',
+    ort TEXT NOT NULL DEFAULT '',
+    land TEXT NOT NULL DEFAULT 'Deutschland',
+    ansprechpartner TEXT NOT NULL DEFAULT '',
+    email TEXT NOT NULL DEFAULT '',
+    telefon TEXT NOT NULL DEFAULT '',
+    ust_id TEXT NOT NULL DEFAULT '',
+    steuersatz REAL NOT NULL DEFAULT 19.0,
+    zahlungsbedingungen TEXT NOT NULL DEFAULT '',
+    stundensatz REAL NOT NULL DEFAULT 0.0,
+    tagessatz REAL NOT NULL DEFAULT 0.0,
+    kilometersatz REAL NOT NULL DEFAULT 0.0,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS auftraege (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    auftragsnummer TEXT NOT NULL UNIQUE,
+    kunde_id INTEGER NOT NULL,
+    kundenbestellnummer TEXT NOT NULL DEFAULT '',
+    ansprechpartner TEXT NOT NULL DEFAULT '',
+    bezeichnung TEXT NOT NULL,
+    beschreibung TEXT NOT NULL DEFAULT '',
+    start_datum TEXT,
+    ende_datum TEXT,
+    status TEXT NOT NULL DEFAULT 'offen',
+    stundensatz REAL NOT NULL DEFAULT 0.0,
+    tagessatz REAL NOT NULL DEFAULT 0.0,
+    kilometersatz REAL NOT NULL DEFAULT 0.0,
+    materialwert REAL NOT NULL DEFAULT 0.0,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (kunde_id) REFERENCES kunden(id)
+);
+CREATE TABLE IF NOT EXISTS zeiteintraege (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    auftrag_id INTEGER NOT NULL,
+    mitarbeiter_id INTEGER NOT NULL,
+    datum TEXT NOT NULL,
+    start_zeit TEXT NOT NULL,
+    ende_zeit TEXT,
+    pause_minuten REAL NOT NULL DEFAULT 0.0,
+    kilometer REAL NOT NULL DEFAULT 0.0,
+    tage REAL NOT NULL DEFAULT 0.0,
+    beschreibung TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'eingereicht',
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (auftrag_id) REFERENCES auftraege(id),
+    FOREIGN KEY (mitarbeiter_id) REFERENCES mitarbeiter(id)
+);
+CREATE TABLE IF NOT EXISTS rechnungen (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    rechnungsnummer TEXT NOT NULL UNIQUE,
+    auftrag_id INTEGER NOT NULL,
+    datum TEXT NOT NULL,
+    faellig_am TEXT,
+    gesamtbetrag_netto REAL NOT NULL,
+    mwst_satz REAL NOT NULL,
+    gesamtbetrag_brutto REAL NOT NULL,
+    status TEXT NOT NULL DEFAULT 'entwurf',
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (auftrag_id) REFERENCES auftraege(id)
+);
+CREATE TABLE IF NOT EXISTS rechnung_positionen (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    rechnung_id INTEGER NOT NULL,
+    bezeichnung TEXT NOT NULL,
+    menge REAL NOT NULL,
+    einzelpreis_netto REAL NOT NULL,
+    betrag_netto REAL NOT NULL,
+    FOREIGN KEY (rechnung_id) REFERENCES rechnungen(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS audit_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER,
+    tabelle TEXT NOT NULL,
+    aktion TEXT NOT NULL,
+    datum TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    details TEXT NOT NULL DEFAULT '',
+    FOREIGN KEY (user_id) REFERENCES benutzer(id)
+);
+CREATE TABLE IF NOT EXISTS app_settings (
+    schluessel TEXT PRIMARY KEY,
+    wert TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_zeit_auftrag ON zeiteintraege(auftrag_id);
+CREATE INDEX IF NOT EXISTS idx_zeit_mitarbeiter ON zeiteintraege(mitarbeiter_id);
+CREATE INDEX IF NOT EXISTS idx_zeit_datum ON zeiteintraege(datum);
+CREATE INDEX IF NOT EXISTS idx_audit_datum ON audit_log(datum);
+"""
 
 
-def get_db_connection():
-    connection = sqlite3.connect(DATABASE)
-    connection.row_factory = sqlite3.Row
-    return connection
+def get_db() -> sqlite3.Connection:
+    if "db" not in g:
+        DATABASE.parent.mkdir(parents=True, exist_ok=True)
+        g.db = sqlite3.connect(DATABASE, timeout=30)
+        g.db.row_factory = sqlite3.Row
+        g.db.execute("PRAGMA foreign_keys = ON")
+        g.db.execute("PRAGMA busy_timeout = 30000")
+        g.db.execute("PRAGMA journal_mode = WAL")
+    return g.db
 
 
-def init_database():
-    connection = get_db_connection()
+@app.teardown_appcontext
+def close_db(_error: BaseException | None) -> None:
+    db = g.pop("db", None)
+    if db is not None:
+        db.close()
 
-    # Tabelle für Kunden
-    connection.execute(
-        """
-        CREATE TABLE IF NOT EXISTS kunden (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            name TEXT NOT NULL,
-            ansprechpartner TEXT,
-            email TEXT,
-            telefon TEXT,
-            kundennummer TEXT,
-            ust_id TEXT,
-            steuersatz REAL DEFAULT 19.0
+
+def init_database() -> None:
+    with app.app_context():
+        db = get_db()
+        db.executescript(SCHEMA)
+        for key, label in ROLE_NAMES.items():
+            db.execute(
+                "INSERT OR IGNORE INTO rollen (name, beschreibung) VALUES (?, ?)",
+                (key, label),
+            )
+        # Migration für Datenbanken aus dem bisherigen Prototyp.
+        existing = {row[1] for row in db.execute("PRAGMA table_info(kunden)")}
+        migrations = {
+            "kundennummer": "TEXT",
+            "strasse": "TEXT NOT NULL DEFAULT ''",
+            "plz": "TEXT NOT NULL DEFAULT ''",
+            "ort": "TEXT NOT NULL DEFAULT ''",
+            "land": "TEXT NOT NULL DEFAULT 'Deutschland'",
+            "zahlungsbedingungen": "TEXT NOT NULL DEFAULT ''",
+            "stundensatz": "REAL NOT NULL DEFAULT 0.0",
+            "tagessatz": "REAL NOT NULL DEFAULT 0.0",
+            "kilometersatz": "REAL NOT NULL DEFAULT 0.0",
+        }
+        for column, definition in migrations.items():
+            if column not in existing:
+                db.execute(f"ALTER TABLE kunden ADD COLUMN {column} {definition}")
+        # Falls alte Daten keine Nummer haben, werden sie eindeutig nummeriert.
+        db.execute(
+            "UPDATE kunden SET kundennummer = 'K-' || printf('%05d', id) "
+            "WHERE kundennummer IS NULL OR kundennummer = ''"
         )
-        """
+        db.execute("CREATE UNIQUE INDEX IF NOT EXISTS uq_kunden_nummer ON kunden(kundennummer)")
+        db.commit()
+
+
+def money(value: Any) -> float:
+    try:
+        amount = Decimal(str(value or "0").replace(",", "."))
+        return float(amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+    except (InvalidOperation, ValueError):
+        raise ValueError("Bitte einen gültigen Zahlenwert eingeben.")
+
+
+def positive_money(value: Any) -> float:
+    amount = money(value)
+    if amount < 0:
+        raise ValueError("Negative Werte sind nicht zulässig.")
+    return amount
+
+
+def parse_date(value: str | None) -> str | None:
+    if not value:
+        return None
+    try:
+        return date.fromisoformat(value).isoformat()
+    except ValueError:
+        raise ValueError("Bitte ein gültiges Datum eingeben.")
+
+
+def parse_datetime(value: str | None) -> str | None:
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(value).isoformat(timespec="minutes")
+    except ValueError:
+        raise ValueError("Bitte Datum und Uhrzeit im gültigen Format eingeben.")
+
+
+def get_role_id(name: str) -> int:
+    row = get_db().execute("SELECT id FROM rollen WHERE name = ?", (name,)).fetchone()
+    if not row:
+        raise ValueError("Unbekannte Rolle.")
+    return row["id"]
+
+
+def current_user() -> sqlite3.Row | None:
+    if "current_user" not in g:
+        user_id = session.get("user_id")
+        g.current_user = (
+            get_db().execute(
+                "SELECT b.*, r.name AS rollenname, m.name AS mitarbeitername "
+                "FROM benutzer b JOIN rollen r ON r.id=b.rolle_id "
+                "LEFT JOIN mitarbeiter m ON m.id=b.mitarbeiter_id WHERE b.id=? AND b.aktiv=1",
+                (user_id,),
+            ).fetchone()
+            if user_id
+            else None
+        )
+    return g.current_user
+
+
+@app.context_processor
+def inject_globals() -> dict[str, Any]:
+    return {
+        "current_user": current_user(),
+        "today": date.today().isoformat(),
+        "role_label": lambda value: ROLE_NAMES.get(value, value),
+        "format_euro": lambda value: f"{float(value or 0):,.2f} €".replace(",", "X").replace(".", ",").replace("X", "."),
+    }
+
+
+def login_required(view):
+    @wraps(view)
+    def wrapped(*args, **kwargs):
+        if not current_user():
+            flash("Bitte anmelden, um fortzufahren.", "warning")
+            return redirect(url_for("login", next=request.path))
+        return view(*args, **kwargs)
+
+    return wrapped
+
+
+def roles_required(*roles: str):
+    def decorator(view):
+        @wraps(view)
+        @login_required
+        def wrapped(*args, **kwargs):
+            if current_user()["rollenname"] not in roles:
+                abort(403)
+            return view(*args, **kwargs)
+
+        return wrapped
+
+    return decorator
+
+
+def csrf_token() -> str:
+    token = session.get("csrf_token")
+    if not token:
+        token = secrets.token_urlsafe(32)
+        session["csrf_token"] = token
+    return token
+
+
+@app.context_processor
+def inject_csrf() -> dict[str, Any]:
+    return {"csrf_token": csrf_token}
+
+
+def check_csrf() -> None:
+    if request.form.get("csrf_token") != session.get("csrf_token"):
+        abort(400, description="Ungültiges CSRF-Token.")
+
+
+def audit(table: str, action: str, details: str = "", user_id: int | None = None) -> None:
+    user = current_user()
+    get_db().execute(
+        "INSERT INTO audit_log (user_id, tabelle, aktion, details) VALUES (?, ?, ?, ?)",
+        (user_id if user_id is not None else (user["id"] if user else None), table, action, details[:2000]),
     )
 
-    # Vorhandene Spalten der Kundentabelle prüfen
-    vorhandene_spalten = connection.execute(
-        "PRAGMA table_info(kunden)"
-    ).fetchall()
 
-    spaltennamen = [
-        spalte["name"] for spalte in vorhandene_spalten
-    ]
+def form_data_customer() -> dict[str, Any]:
+    return {
+        "kundennummer": request.form.get("kundennummer", "").strip(),
+        "name": request.form.get("name", "").strip(),
+        "strasse": request.form.get("strasse", "").strip(),
+        "plz": request.form.get("plz", "").strip(),
+        "ort": request.form.get("ort", "").strip(),
+        "land": request.form.get("land", "Deutschland").strip(),
+        "ansprechpartner": request.form.get("ansprechpartner", "").strip(),
+        "email": request.form.get("email", "").strip(),
+        "telefon": request.form.get("telefon", "").strip(),
+        "ust_id": request.form.get("ust_id", "").strip(),
+        "steuersatz": positive_money(request.form.get("steuersatz", "19")),
+        "zahlungsbedingungen": request.form.get("zahlungsbedingungen", "").strip(),
+        "stundensatz": positive_money(request.form.get("stundensatz", "0")),
+        "tagessatz": positive_money(request.form.get("tagessatz", "0")),
+        "kilometersatz": positive_money(request.form.get("kilometersatz", "0")),
+    }
 
-    # Fehlende Kundenspalten bei älteren Datenbanken ergänzen
-    if "kundennummer" not in spaltennamen:
-        connection.execute(
-            "ALTER TABLE kunden ADD COLUMN kundennummer TEXT"
-        )
 
-    if "ust_id" not in spaltennamen:
-        connection.execute(
-            "ALTER TABLE kunden ADD COLUMN ust_id TEXT"
-        )
+def form_data_order() -> dict[str, Any]:
+    data = {
+        "auftragsnummer": request.form.get("auftragsnummer", "").strip(),
+        "kunde_id": request.form.get("kunde_id", "").strip(),
+        "kundenbestellnummer": request.form.get("kundenbestellnummer", "").strip(),
+        "ansprechpartner": request.form.get("ansprechpartner", "").strip(),
+        "bezeichnung": request.form.get("bezeichnung", "").strip(),
+        "beschreibung": request.form.get("beschreibung", "").strip(),
+        "start_datum": parse_date(request.form.get("start_datum")),
+        "ende_datum": parse_date(request.form.get("ende_datum")),
+        "status": request.form.get("status", "offen"),
+        "stundensatz": positive_money(request.form.get("stundensatz", "0")),
+        "tagessatz": positive_money(request.form.get("tagessatz", "0")),
+        "kilometersatz": positive_money(request.form.get("kilometersatz", "0")),
+        "materialwert": positive_money(request.form.get("materialwert", "0")),
+    }
+    if not data["auftragsnummer"] or not data["kunde_id"] or not data["bezeichnung"]:
+        raise ValueError("Auftragsnummer, Kunde und Bezeichnung sind Pflichtfelder.")
+    if data["status"] not in ORDER_STATUSES:
+        raise ValueError("Ungültiger Auftragsstatus.")
+    return data
 
-    if "steuersatz" not in spaltennamen:
-        connection.execute(
-            """
-            ALTER TABLE kunden
-            ADD COLUMN steuersatz REAL DEFAULT 19.0
-            """
-        )
 
-    # Bestehende Kunden mit einer Kundennummer versehen
-    connection.execute(
-        """
-        UPDATE kunden
-        SET kundennummer = 'K-' || printf('%05d', id)
-        WHERE kundennummer IS NULL OR kundennummer = ''
-        """
-    )
+def order_with_totals(order_id: int) -> sqlite3.Row | None:
+    return get_db().execute(
+        "SELECT a.*, k.name AS kundenname, k.kundennummer, k.steuersatz, k.ust_id, "
+        "k.strasse AS kundenstrasse, k.plz AS kundenplz, k.ort AS kundenort "
+        "FROM auftraege a JOIN kunden k ON k.id=a.kunde_id WHERE a.id=?",
+        (order_id,),
+    ).fetchone()
 
-    # Bestehende Kunden mit dem Standardsatz 19 % versehen
-    connection.execute(
-        """
-        UPDATE kunden
-        SET steuersatz = 19.0
-        WHERE steuersatz IS NULL
-        """
-    )
 
-    # Tabelle für Aufträge
-    connection.execute(
-        """
-        CREATE TABLE IF NOT EXISTS auftraege (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            auftragsnummer TEXT NOT NULL UNIQUE,
-            kunde_id INTEGER NOT NULL,
-            kundenbestellnummer TEXT,
-            ansprechpartner TEXT,
-            bezeichnung TEXT NOT NULL,
-            beschreibung TEXT,
-            start_datum TEXT,
-            ende_datum TEXT,
-            status TEXT NOT NULL DEFAULT 'offen',
-            stundensatz REAL NOT NULL DEFAULT 0.0,
-            tagessatz REAL NOT NULL DEFAULT 0.0,
-            kilometersatz REAL NOT NULL DEFAULT 0.0,
-            materialwert REAL NOT NULL DEFAULT 0.0,
-            FOREIGN KEY (kunde_id) REFERENCES kunden (id)
-        )
-        """
-    )
+def time_hours(row: sqlite3.Row) -> float:
+    if not row["ende_zeit"]:
+        return 0.0
+    start = datetime.fromisoformat(row["start_zeit"])
+    end = datetime.fromisoformat(row["ende_zeit"])
+    return max(0.0, (end - start).total_seconds() / 3600 - float(row["pause_minuten"] or 0) / 60)
 
-    # Vorhandene Spalten der Auftragstabelle prüfen
-    vorhandene_auftrags_spalten = connection.execute(
-        "PRAGMA table_info(auftraege)"
-    ).fetchall()
 
-    auftrags_spaltennamen = [
-        spalte["name"]
-        for spalte in vorhandene_auftrags_spalten
-    ]
+@app.template_filter("hours")
+def hours_filter(entry: sqlite3.Row) -> str:
+    return f"{time_hours(entry):.2f} h"
 
-    # Tagessatz bei bereits vorhandenen Datenbanken ergänzen
-    if "tagessatz" not in auftrags_spaltennamen:
-        connection.execute(
-            """
-            ALTER TABLE auftraege
-            ADD COLUMN tagessatz REAL NOT NULL DEFAULT 0.0
-            """
-        )
 
-    connection.commit()
-    connection.close()
+def order_costs(order_id: int) -> dict[str, float]:
+    db = get_db()
+    order = order_with_totals(order_id)
+    rows = db.execute("SELECT * FROM zeiteintraege WHERE auftrag_id=? AND status != 'abgelehnt'", (order_id,)).fetchall()
+    hours = sum(time_hours(row) for row in rows)
+    days = sum(float(row["tage"] or 0) for row in rows)
+    kilometers = sum(float(row["kilometer"] or 0) for row in rows)
+    hourly = hours * float(order["stundensatz"])
+    daily = days * float(order["tagessatz"])
+    travel = kilometers * float(order["kilometersatz"])
+    material = float(order["materialwert"])
+    return {
+        "hours": hours,
+        "days": days,
+        "kilometers": kilometers,
+        "hourly": round(hourly, 2),
+        "daily": round(daily, 2),
+        "travel": round(travel, 2),
+        "material": round(material, 2),
+        "net": round(hourly + daily + travel + material, 2),
+    }
+
+
+@app.before_request
+def prepare_request() -> None:
+    if request.path.startswith("/static"):
+        return
+    init_database()
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    if current_user():
+        return redirect(url_for("dashboard"))
+    user_count = get_db().execute("SELECT COUNT(*) FROM benutzer").fetchone()[0]
+    if request.method == "POST":
+        check_csrf()
+        login_name = request.form.get("login", "").strip()
+        password = request.form.get("password", "")
+        user = get_db().execute(
+            "SELECT b.*, r.name AS rollenname FROM benutzer b JOIN rollen r ON r.id=b.rolle_id "
+            "WHERE b.login=? AND b.aktiv=1",
+            (login_name,),
+        ).fetchone()
+        if user and check_password_hash(user["passwort_hash"], password):
+            session.clear()
+            session["user_id"] = user["id"]
+            csrf_token()
+            audit("benutzer", "login", f"login={login_name}")
+            get_db().commit()
+            return redirect(request.args.get("next") or url_for("dashboard"))
+        flash("Anmeldung fehlgeschlagen.", "danger")
+    return render_template("login.html", user_count=user_count)
+
+
+@app.route("/setup", methods=["GET", "POST"])
+def setup():
+    if get_db().execute("SELECT COUNT(*) FROM benutzer").fetchone()[0]:
+        return redirect(url_for("login"))
+    if request.method == "POST":
+        check_csrf()
+        login_name = request.form.get("login", "").strip()
+        password = request.form.get("password", "")
+        if len(login_name) < 3 or len(password) < 12:
+            flash("Login muss mindestens 3 Zeichen, Passwort mindestens 12 Zeichen haben.", "danger")
+        else:
+            db = get_db()
+            employee = db.execute("INSERT INTO mitarbeiter (name, email, rolle) VALUES (?, ?, 'admin') RETURNING id", (login_name, request.form.get("email", "").strip())).fetchone()
+            db.execute(
+                "INSERT INTO benutzer (login, passwort_hash, rolle_id, mitarbeiter_id) VALUES (?, ?, ?, ?)",
+                (login_name, generate_password_hash(password), get_role_id("admin"), employee["id"]),
+            )
+            db.commit()
+            flash("Administratorkonto erstellt. Sie können sich jetzt anmelden.", "success")
+            return redirect(url_for("login"))
+    return render_template("setup.html")
+
+
+@app.route("/logout", methods=["POST"])
+@login_required
+def logout():
+    check_csrf()
+    session.clear()
+    return redirect(url_for("login"))
 
 
 @app.route("/")
-def startseite():
-    return redirect(url_for("kunden"))
+@login_required
+def dashboard():
+    db = get_db()
+    stats = {
+        "kunden": db.execute("SELECT COUNT(*) FROM kunden").fetchone()[0],
+        "auftraege": db.execute("SELECT COUNT(*) FROM auftraege WHERE status != 'abgeschlossen'").fetchone()[0],
+        "zeit_offen": db.execute("SELECT COUNT(*) FROM zeiteintraege WHERE status='eingereicht'").fetchone()[0],
+        "rechnungen": db.execute("SELECT COUNT(*) FROM rechnungen WHERE status != 'bezahlt'").fetchone()[0],
+    }
+    recent_orders = db.execute(
+        "SELECT a.*, k.name AS kundenname FROM auftraege a JOIN kunden k ON k.id=a.kunde_id ORDER BY a.updated_at DESC LIMIT 8"
+    ).fetchall()
+    return render_template("dashboard.html", stats=stats, recent_orders=recent_orders)
 
-
-# -------------------------------------------------
-# Kundenverwaltung
-# -------------------------------------------------
 
 @app.route("/kunden")
+@login_required
 def kunden():
-    connection = get_db_connection()
-
-    kunden_liste = connection.execute(
-        """
-        SELECT
-            id,
-            name,
-            kundennummer,
-            ust_id,
-            ansprechpartner,
-            email,
-            telefon,
-            steuersatz
-        FROM kunden
-        ORDER BY name
-        """
+    search = request.args.get("q", "").strip()
+    like = f"%{search}%"
+    rows = get_db().execute(
+        "SELECT * FROM kunden WHERE ?='' OR name LIKE ? OR kundennummer LIKE ? OR email LIKE ? ORDER BY name",
+        (search, like, like, like),
     ).fetchall()
-
-    connection.close()
-
-    return render_template(
-        "kunden.html",
-        kunden=kunden_liste,
-    )
+    return render_template("kunden.html", kunden=rows, search=search)
 
 
 @app.route("/kunden/neu", methods=["GET", "POST"])
+@roles_required("admin", "vertrieb", "projektleiter")
 def neuer_kunde():
     if request.method == "POST":
-        name = request.form["name"].strip()
-        kundennummer = request.form["kundennummer"].strip()
-        ust_id = request.form["ust_id"].strip()
-        ansprechpartner = request.form["ansprechpartner"].strip()
-        email = request.form["email"].strip()
-        telefon = request.form["telefon"].strip()
-        steuersatz = float(request.form["steuersatz"])
-
-        if not name:
-            return "Der Firmenname ist ein Pflichtfeld.", 400
-
-        connection = get_db_connection()
-
-        if not kundennummer:
-            kundennummer = None
-
-        connection.execute(
-            """
-            INSERT INTO kunden (
-                name,
-                kundennummer,
-                ust_id,
-                ansprechpartner,
-                email,
-                telefon,
-                steuersatz
-            )
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                name,
-                kundennummer,
-                ust_id,
-                ansprechpartner,
-                email,
-                telefon,
-                steuersatz,
-            ),
-        )
-
-        connection.commit()
-        connection.close()
-
-        return redirect(url_for("kunden"))
-
-    return render_template("kunde_neu.html")
+        check_csrf()
+        try:
+            data = form_data_customer()
+            if not data["name"]:
+                raise ValueError("Der Firmenname ist ein Pflichtfeld.")
+            if not data["kundennummer"]:
+                data["kundennummer"] = f"K-{get_db().execute('SELECT COALESCE(MAX(id), 0)+1 FROM kunden').fetchone()[0]:05d}"
+            db = get_db()
+            fields = ", ".join(data)
+            placeholders = ", ".join("?" for _ in data)
+            db.execute(f"INSERT INTO kunden ({fields}) VALUES ({placeholders})", tuple(data.values()))
+            audit("kunden", "create", data["kundennummer"])
+            db.commit()
+            flash("Kunde wurde angelegt.", "success")
+            return redirect(url_for("kunden"))
+        except (ValueError, sqlite3.IntegrityError) as exc:
+            flash(f"Kunde konnte nicht gespeichert werden: {exc}", "danger")
+    return render_template("kunde_form.html", kunde=None, title="Neuer Kunde")
 
 
 @app.route("/kunden/<int:kunde_id>")
-def kunde_detail(kunde_id):
-    connection = get_db_connection()
-
-    kunde = connection.execute(
-        """
-        SELECT
-            id,
-            name,
-            kundennummer,
-            ust_id,
-            ansprechpartner,
-            email,
-            telefon,
-            steuersatz
-        FROM kunden
-        WHERE id = ?
-        """,
-        (kunde_id,),
-    ).fetchone()
-
-    connection.close()
-
-    if kunde is None:
-        return "Kunde nicht gefunden.", 404
-
-    return render_template(
-        "kunde_detail.html",
-        kunde=kunde,
-    )
+@login_required
+def kunde_detail(kunde_id: int):
+    customer = get_db().execute("SELECT * FROM kunden WHERE id=?", (kunde_id,)).fetchone()
+    if not customer:
+        abort(404)
+    orders = get_db().execute("SELECT * FROM auftraege WHERE kunde_id=? ORDER BY auftragsnummer", (kunde_id,)).fetchall()
+    return render_template("kunde_detail.html", kunde=customer, auftraege=orders)
 
 
-@app.route(
-    "/kunden/<int:kunde_id>/bearbeiten",
-    methods=["GET", "POST"],
-)
-def kunde_bearbeiten(kunde_id):
-    connection = get_db_connection()
-
-    kunde = connection.execute(
-        """
-        SELECT
-            id,
-            name,
-            kundennummer,
-            ust_id,
-            ansprechpartner,
-            email,
-            telefon,
-            steuersatz
-        FROM kunden
-        WHERE id = ?
-        """,
-        (kunde_id,),
-    ).fetchone()
-
-    if kunde is None:
-        connection.close()
-        return "Kunde nicht gefunden.", 404
-
+@app.route("/kunden/<int:kunde_id>/bearbeiten", methods=["GET", "POST"])
+@roles_required("admin", "vertrieb", "projektleiter")
+def kunde_bearbeiten(kunde_id: int):
+    db = get_db()
+    customer = db.execute("SELECT * FROM kunden WHERE id=?", (kunde_id,)).fetchone()
+    if not customer:
+        abort(404)
     if request.method == "POST":
-        name = request.form["name"].strip()
-        kundennummer = request.form["kundennummer"].strip()
-        ust_id = request.form["ust_id"].strip()
-        ansprechpartner = request.form["ansprechpartner"].strip()
-        email = request.form["email"].strip()
-        telefon = request.form["telefon"].strip()
-        steuersatz = float(request.form["steuersatz"])
-
-        if not name:
-            connection.close()
-            return "Der Firmenname ist ein Pflichtfeld.", 400
-
-        connection.execute(
-            """
-            UPDATE kunden
-            SET
-                name = ?,
-                kundennummer = ?,
-                ust_id = ?,
-                ansprechpartner = ?,
-                email = ?,
-                telefon = ?,
-                steuersatz = ?
-            WHERE id = ?
-            """,
-            (
-                name,
-                kundennummer,
-                ust_id,
-                ansprechpartner,
-                email,
-                telefon,
-                steuersatz,
-                kunde_id,
-            ),
-        )
-
-        connection.commit()
-        connection.close()
-
-        return redirect(
-            url_for("kunde_detail", kunde_id=kunde_id)
-        )
-
-    connection.close()
-
-    return render_template(
-        "kunde_bearbeiten.html",
-        kunde=kunde,
-    )
+        check_csrf()
+        try:
+            data = form_data_customer()
+            if not data["name"] or not data["kundennummer"]:
+                raise ValueError("Firmenname und Kundennummer sind Pflichtfelder.")
+            assignments = ", ".join(f"{field}=?" for field in data)
+            db.execute(f"UPDATE kunden SET {assignments}, updated_at=CURRENT_TIMESTAMP WHERE id=?", (*data.values(), kunde_id))
+            audit("kunden", "update", f"id={kunde_id}")
+            db.commit()
+            flash("Kunde wurde aktualisiert.", "success")
+            return redirect(url_for("kunde_detail", kunde_id=kunde_id))
+        except (ValueError, sqlite3.IntegrityError) as exc:
+            flash(f"Kunde konnte nicht gespeichert werden: {exc}", "danger")
+    return render_template("kunde_form.html", kunde=customer, title="Kunde bearbeiten")
 
 
-@app.route(
-    "/kunden/<int:kunde_id>/loeschen",
-    methods=["POST"],
-)
-def kunde_loeschen(kunde_id):
-    connection = get_db_connection()
-
-    connection.execute(
-        """
-        DELETE FROM kunden
-        WHERE id = ?
-        """,
-        (kunde_id,),
-    )
-
-    connection.commit()
-    connection.close()
-
+@app.route("/kunden/<int:kunde_id>/loeschen", methods=["POST"])
+@roles_required("admin", "vertrieb")
+def kunde_loeschen(kunde_id: int):
+    check_csrf()
+    db = get_db()
+    if db.execute("SELECT 1 FROM auftraege WHERE kunde_id=?", (kunde_id,)).fetchone():
+        flash("Kunde kann nicht gelöscht werden, solange Aufträge zugeordnet sind.", "warning")
+    else:
+        db.execute("DELETE FROM kunden WHERE id=?", (kunde_id,))
+        audit("kunden", "delete", f"id={kunde_id}")
+        db.commit()
+        flash("Kunde wurde gelöscht.", "success")
     return redirect(url_for("kunden"))
 
 
-# -------------------------------------------------
-# Auftragsverwaltung
-# -------------------------------------------------
-
 @app.route("/auftraege")
+@login_required
 def auftraege():
-    connection = get_db_connection()
-
-    auftrags_liste = connection.execute(
-        """
-        SELECT
-            auftraege.id,
-            auftraege.auftragsnummer,
-            auftraege.kundenbestellnummer,
-            auftraege.ansprechpartner,
-            auftraege.bezeichnung,
-            auftraege.status,
-            auftraege.stundensatz,
-            auftraege.tagessatz,
-            auftraege.kilometersatz,
-            auftraege.materialwert,
-            kunden.name AS kundenname
-        FROM auftraege
-        JOIN kunden
-            ON kunden.id = auftraege.kunde_id
-        ORDER BY auftraege.auftragsnummer
-        """
+    search = request.args.get("q", "").strip()
+    status = request.args.get("status", "")
+    like = f"%{search}%"
+    rows = get_db().execute(
+        "SELECT a.*, k.name AS kundenname, k.kundennummer FROM auftraege a JOIN kunden k ON k.id=a.kunde_id "
+        "WHERE (?='' OR a.auftragsnummer LIKE ? OR a.bezeichnung LIKE ? OR k.name LIKE ?) "
+        "AND (?='' OR a.status=?) ORDER BY a.auftragsnummer",
+        (search, like, like, like, status, status),
     ).fetchall()
-
-    connection.close()
-
-    return render_template(
-        "auftraege.html",
-        auftraege=auftrags_liste,
-    )
+    return render_template("auftraege.html", auftraege=rows, search=search, selected_status=status, statuses=ORDER_STATUSES)
 
 
-@app.route(
-    "/auftraege/neu",
-    methods=["GET", "POST"],
-)
+def save_order(order_id: int | None = None) -> int:
+    data = form_data_order()
+    db = get_db()
+    if not db.execute("SELECT 1 FROM kunden WHERE id=?", (data["kunde_id"],)).fetchone():
+        raise ValueError("Der ausgewählte Kunde existiert nicht.")
+    fields = list(data)
+    if order_id:
+        assignments = ", ".join(f"{field}=?" for field in fields)
+        db.execute(f"UPDATE auftraege SET {assignments}, updated_at=CURRENT_TIMESTAMP WHERE id=?", (*data.values(), order_id))
+        audit("auftraege", "update", f"id={order_id}")
+        return order_id
+    placeholders = ", ".join("?" for _ in fields)
+    cursor = db.execute(f"INSERT INTO auftraege ({', '.join(fields)}) VALUES ({placeholders})", tuple(data.values()))
+    audit("auftraege", "create", data["auftragsnummer"])
+    return int(cursor.lastrowid)
+
+
+@app.route("/auftraege/neu", methods=["GET", "POST"])
+@roles_required("admin", "vertrieb", "projektleiter")
 def neuer_auftrag():
-    connection = get_db_connection()
-
-    kunden_liste = connection.execute(
-        """
-        SELECT
-            id,
-            kundennummer,
-            name
-        FROM kunden
-        ORDER BY name
-        """
-    ).fetchall()
-
     if request.method == "POST":
-        auftragsnummer = request.form[
-            "auftragsnummer"
-        ].strip()
-
-        kunde_id = request.form["kunde_id"]
-
-        kundenbestellnummer = request.form[
-            "kundenbestellnummer"
-        ].strip()
-
-        ansprechpartner = request.form[
-            "ansprechpartner"
-        ].strip()
-
-        bezeichnung = request.form[
-            "bezeichnung"
-        ].strip()
-
-        beschreibung = request.form[
-            "beschreibung"
-        ].strip()
-
-        start_datum = request.form["start_datum"]
-        ende_datum = request.form["ende_datum"]
-        status = request.form["status"]
-
-        stundensatz = float(
-            request.form["stundensatz"]
-        )
-
-        tagessatz = float(
-            request.form["tagessatz"]
-        )
-
-        kilometersatz = float(
-            request.form["kilometersatz"]
-        )
-
-        materialwert = float(
-            request.form["materialwert"]
-        )
-
-        if not auftragsnummer:
-            connection.close()
-            return (
-                "Die Auftragsnummer ist ein Pflichtfeld.",
-                400,
-            )
-
-        if not kunde_id:
-            connection.close()
-            return (
-                "Ein Kunde muss ausgewählt werden.",
-                400,
-            )
-
-        if not bezeichnung:
-            connection.close()
-            return (
-                "Die Bezeichnung ist ein Pflichtfeld.",
-                400,
-            )
-
+        check_csrf()
         try:
-            connection.execute(
-                """
-                INSERT INTO auftraege (
-                    auftragsnummer,
-                    kunde_id,
-                    kundenbestellnummer,
-                    ansprechpartner,
-                    bezeichnung,
-                    beschreibung,
-                    start_datum,
-                    ende_datum,
-                    status,
-                    stundensatz,
-                    tagessatz,
-                    kilometersatz,
-                    materialwert
-                )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    auftragsnummer,
-                    kunde_id,
-                    kundenbestellnummer,
-                    ansprechpartner,
-                    bezeichnung,
-                    beschreibung,
-                    start_datum,
-                    ende_datum,
-                    status,
-                    stundensatz,
-                    tagessatz,
-                    kilometersatz,
-                    materialwert,
-                ),
-            )
-
-            connection.commit()
-
+            order_id = save_order()
+            get_db().commit()
+            flash("Auftrag wurde angelegt.", "success")
+            return redirect(url_for("auftrag_detail", auftrag_id=order_id))
+        except ValueError as exc:
+            flash(f"Auftrag konnte nicht gespeichert werden: {exc}", "danger")
         except sqlite3.IntegrityError:
-            connection.close()
+            flash("Die Auftragsnummer existiert bereits. Bitte eine andere Nummer verwenden.", "danger")
+    customers = get_db().execute("SELECT id, kundennummer, name, stundensatz, tagessatz, kilometersatz FROM kunden ORDER BY name").fetchall()
+    return render_template("auftrag_form.html", auftrag=None, kunden=customers, title="Neuer Auftrag")
 
-            return (
-                "Die Auftragsnummer existiert bereits. "
-                "Bitte eine andere Nummer verwenden."
-            ), 400
 
-        connection.close()
-
-        return redirect(url_for("auftraege"))
-
-    connection.close()
-
-    return render_template(
-        "auftrag_neu.html",
-        kunden=kunden_liste,
-    )
 @app.route("/auftraege/<int:auftrag_id>")
-def auftrag_detail(auftrag_id):
-    connection = get_db_connection()
-
-    auftrag = connection.execute(
-        """
-        SELECT
-            auftraege.id,
-            auftraege.auftragsnummer,
-            auftraege.kundenbestellnummer,
-            auftraege.ansprechpartner,
-            auftraege.bezeichnung,
-            auftraege.beschreibung,
-            auftraege.start_datum,
-            auftraege.ende_datum,
-            auftraege.status,
-            auftraege.stundensatz,
-            auftraege.tagessatz,
-            auftraege.kilometersatz,
-            auftraege.materialwert,
-            kunden.name AS kundenname,
-            kunden.kundennummer
-        FROM auftraege
-        JOIN kunden
-            ON kunden.id = auftraege.kunde_id
-        WHERE auftraege.id = ?
-        """,
+@login_required
+def auftrag_detail(auftrag_id: int):
+    order = order_with_totals(auftrag_id)
+    if not order:
+        abort(404)
+    entries = get_db().execute(
+        "SELECT z.*, m.name AS mitarbeitername FROM zeiteintraege z JOIN mitarbeiter m ON m.id=z.mitarbeiter_id "
+        "WHERE z.auftrag_id=? ORDER BY z.datum DESC, z.start_zeit DESC",
         (auftrag_id,),
-    ).fetchone()
+    ).fetchall()
+    return render_template("auftrag_detail.html", auftrag=order, zeiteintraege=entries, kosten=order_costs(auftrag_id))
 
-    connection.close()
 
-    if auftrag is None:
-        return "Auftrag nicht gefunden.", 404
+@app.route("/auftraege/<int:auftrag_id>/bearbeiten", methods=["GET", "POST"])
+@roles_required("admin", "vertrieb", "projektleiter")
+def auftrag_bearbeiten(auftrag_id: int):
+    order = order_with_totals(auftrag_id)
+    if not order:
+        abort(404)
+    if request.method == "POST":
+        check_csrf()
+        try:
+            save_order(auftrag_id)
+            get_db().commit()
+            flash("Auftrag wurde aktualisiert.", "success")
+            return redirect(url_for("auftrag_detail", auftrag_id=auftrag_id))
+        except ValueError as exc:
+            flash(f"Auftrag konnte nicht gespeichert werden: {exc}", "danger")
+        except sqlite3.IntegrityError:
+            flash("Die Auftragsnummer existiert bereits. Bitte eine andere Nummer verwenden.", "danger")
+    customers = get_db().execute("SELECT id, kundennummer, name, stundensatz, tagessatz, kilometersatz FROM kunden ORDER BY name").fetchall()
+    return render_template("auftrag_form.html", auftrag=order, kunden=customers, title="Auftrag bearbeiten")
 
-    return render_template(
-        "auftrag_detail.html",
-        auftrag=auftrag,
-    )
+
+@app.route("/auftraege/<int:auftrag_id>/loeschen", methods=["POST"])
+@roles_required("admin", "vertrieb")
+def auftrag_loeschen(auftrag_id: int):
+    check_csrf()
+    db = get_db()
+    if db.execute("SELECT 1 FROM zeiteintraege WHERE auftrag_id=? UNION SELECT 1 FROM rechnungen WHERE auftrag_id=?", (auftrag_id, auftrag_id)).fetchone():
+        flash("Auftrag kann wegen vorhandener Zeit- oder Rechnungsdaten nicht gelöscht werden.", "warning")
+    else:
+        db.execute("DELETE FROM auftraege WHERE id=?", (auftrag_id,))
+        audit("auftraege", "delete", f"id={auftrag_id}")
+        db.commit()
+        flash("Auftrag wurde gelöscht.", "success")
+    return redirect(url_for("auftraege"))
+
+
+@app.route("/zeiten")
+@login_required
+def zeiten():
+    db = get_db()
+    filters = {"von": request.args.get("von", ""), "bis": request.args.get("bis", ""), "status": request.args.get("status", "")}
+    query = "SELECT z.*, a.auftragsnummer, a.bezeichnung, m.name AS mitarbeitername FROM zeiteintraege z JOIN auftraege a ON a.id=z.auftrag_id JOIN mitarbeiter m ON m.id=z.mitarbeiter_id WHERE 1=1"
+    params: list[Any] = []
+    if filters["von"]:
+        query += " AND z.datum >= ?"
+        params.append(filters["von"])
+    if filters["bis"]:
+        query += " AND z.datum <= ?"
+        params.append(filters["bis"])
+    if filters["status"]:
+        query += " AND z.status = ?"
+        params.append(filters["status"])
+    query += " ORDER BY z.datum DESC, z.start_zeit DESC"
+    rows = db.execute(query, params).fetchall()
+    open_timer = None
+    if current_user()["mitarbeiter_id"]:
+        open_timer = db.execute("SELECT z.*, a.auftragsnummer, a.bezeichnung FROM zeiteintraege z JOIN auftraege a ON a.id=z.auftrag_id WHERE z.mitarbeiter_id=? AND z.ende_zeit IS NULL", (current_user()["mitarbeiter_id"],)).fetchone()
+    orders = db.execute("SELECT id, auftragsnummer, bezeichnung FROM auftraege WHERE status != 'abgeschlossen' ORDER BY auftragsnummer").fetchall()
+    employees = db.execute("SELECT id, name FROM mitarbeiter WHERE aktiv=1 ORDER BY name").fetchall()
+    return render_template("zeiten.html", zeiteintraege=rows, orders=orders, employees=employees, filters=filters, open_timer=open_timer, statuses=TIME_STATUSES)
+
+
+@app.route("/zeiten/neu", methods=["POST"])
+@login_required
+def zeit_neu():
+    check_csrf()
+    db = get_db()
+    try:
+        employee_id = int(request.form.get("mitarbeiter_id") or current_user()["mitarbeiter_id"] or 0)
+        order_id = int(request.form["auftrag_id"])
+        start = parse_datetime(request.form.get("start_zeit"))
+        end = parse_datetime(request.form.get("ende_zeit"))
+        if not employee_id or not start:
+            raise ValueError("Mitarbeiter und Startzeit sind Pflichtfelder.")
+        order = db.execute("SELECT status FROM auftraege WHERE id=?", (order_id,)).fetchone()
+        if not order or order["status"] == "abgeschlossen":
+            raise ValueError("Der Auftrag ist nicht aktiv.")
+        if end and datetime.fromisoformat(end) < datetime.fromisoformat(start):
+            raise ValueError("Endzeit muss nach der Startzeit liegen.")
+        values = (order_id, employee_id, request.form.get("datum") or start[:10], start, end, positive_money(request.form.get("pause_minuten", "0")), positive_money(request.form.get("kilometer", "0")), positive_money(request.form.get("tage", "0")), request.form.get("beschreibung", "").strip(), "eingereicht")
+        db.execute("INSERT INTO zeiteintraege (auftrag_id, mitarbeiter_id, datum, start_zeit, ende_zeit, pause_minuten, kilometer, tage, beschreibung, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", values)
+        audit("zeiteintraege", "create", f"auftrag_id={order_id}")
+        db.commit()
+        flash("Zeiteintrag wurde gespeichert.", "success")
+    except (ValueError, KeyError, sqlite3.IntegrityError) as exc:
+        flash(f"Zeiteintrag konnte nicht gespeichert werden: {exc}", "danger")
+    return redirect(request.referrer or url_for("zeiten"))
+
+
+@app.route("/zeiten/timer/start", methods=["POST"])
+@login_required
+def timer_start():
+    check_csrf()
+    employee_id = current_user()["mitarbeiter_id"]
+    if not employee_id:
+        flash("Dem Benutzer ist kein Mitarbeiter zugeordnet.", "warning")
+    elif get_db().execute("SELECT 1 FROM zeiteintraege WHERE mitarbeiter_id=? AND ende_zeit IS NULL", (employee_id,)).fetchone():
+        flash("Es läuft bereits ein Timer.", "warning")
+    else:
+        order = get_db().execute("SELECT id FROM auftraege WHERE id=? AND status != 'abgeschlossen'", (request.form.get("auftrag_id"),)).fetchone()
+        if order:
+            now = datetime.now().isoformat(timespec="minutes")
+            get_db().execute("INSERT INTO zeiteintraege (auftrag_id, mitarbeiter_id, datum, start_zeit, beschreibung) VALUES (?, ?, ?, ?, ?)", (order["id"], employee_id, now[:10], now, request.form.get("beschreibung", "").strip()))
+            audit("zeiteintraege", "timer_start", f"auftrag_id={order['id']}")
+            get_db().commit()
+            flash("Timer gestartet.", "success")
+    return redirect(url_for("zeiten"))
+
+
+@app.route("/zeiten/timer/stop", methods=["POST"])
+@login_required
+def timer_stop():
+    check_csrf()
+    employee_id = current_user()["mitarbeiter_id"]
+    timer = get_db().execute("SELECT id FROM zeiteintraege WHERE mitarbeiter_id=? AND ende_zeit IS NULL", (employee_id,)).fetchone()
+    if timer:
+        get_db().execute("UPDATE zeiteintraege SET ende_zeit=?, updated_at=CURRENT_TIMESTAMP WHERE id=?", (datetime.now().isoformat(timespec="minutes"), timer["id"]))
+        audit("zeiteintraege", "timer_stop", f"id={timer['id']}")
+        get_db().commit()
+        flash("Timer gestoppt und zur Genehmigung eingereicht.", "success")
+    return redirect(url_for("zeiten"))
+
+
+@app.route("/zeiten/<int:entry_id>/status", methods=["POST"])
+@roles_required("admin", "projektleiter")
+def zeit_status(entry_id: int):
+    check_csrf()
+    status = request.form.get("status")
+    if status not in TIME_STATUSES:
+        abort(400)
+    db = get_db()
+    db.execute("UPDATE zeiteintraege SET status=?, updated_at=CURRENT_TIMESTAMP WHERE id=?", (status, entry_id))
+    audit("zeiteintraege", "status", f"id={entry_id},status={status}")
+    db.commit()
+    return redirect(request.referrer or url_for("zeiten"))
+
+
+def invoice_lines(order_id: int) -> list[tuple[str, float, float, float]]:
+    db = get_db()
+    order = order_with_totals(order_id)
+    costs = order_costs(order_id)
+    lines: list[tuple[str, float, float, float]] = []
+    if costs["hours"]:
+        lines.append(("Arbeitszeit", costs["hours"], float(order["stundensatz"]), costs["hourly"]))
+    if costs["days"]:
+        lines.append(("Tageseinheiten", costs["days"], float(order["tagessatz"]), costs["daily"]))
+    if costs["kilometers"]:
+        lines.append(("Fahrtkilometer", costs["kilometers"], float(order["kilometersatz"]), costs["travel"]))
+    if costs["material"]:
+        lines.append(("Material", 1.0, costs["material"], costs["material"]))
+    return lines
+
+
+@app.route("/rechnungen", methods=["GET", "POST"])
+@roles_required("admin", "buchhalter")
+def rechnungen():
+    db = get_db()
+    if request.method == "POST":
+        check_csrf()
+        try:
+            order_id = int(request.form["auftrag_id"])
+            order = order_with_totals(order_id)
+            if not order or order["status"] != "abgeschlossen":
+                raise ValueError("Rechnungen können nur für abgeschlossene Aufträge erzeugt werden.")
+            lines = invoice_lines(order_id)
+            net = round(sum(line[3] for line in lines), 2)
+            tax = float(order["steuersatz"])
+            gross = round(net * (1 + tax / 100), 2)
+            invoice_date = parse_date(request.form.get("datum")) or date.today().isoformat()
+            due = date.fromisoformat(invoice_date) + timedelta(days=int(request.form.get("zahlungsziel", "14")))
+            number = request.form.get("rechnungsnummer", "").strip() or f"R-{date.today():%Y%m%d}-{order_id:04d}"
+            cur = db.execute("INSERT INTO rechnungen (rechnungsnummer, auftrag_id, datum, faellig_am, gesamtbetrag_netto, mwst_satz, gesamtbetrag_brutto) VALUES (?, ?, ?, ?, ?, ?, ?)", (number, order_id, invoice_date, due.isoformat(), net, tax, gross))
+            invoice_id = cur.lastrowid
+            for label, quantity, price, amount in lines:
+                db.execute("INSERT INTO rechnung_positionen (rechnung_id, bezeichnung, menge, einzelpreis_netto, betrag_netto) VALUES (?, ?, ?, ?, ?)", (invoice_id, label, quantity, price, amount))
+            audit("rechnungen", "create", number)
+            db.commit()
+            flash("Rechnung wurde erzeugt.", "success")
+        except (ValueError, KeyError, sqlite3.IntegrityError) as exc:
+            flash(f"Rechnung konnte nicht erzeugt werden: {exc}", "danger")
+    invoices = db.execute("SELECT r.*, a.auftragsnummer, a.bezeichnung, k.name AS kundenname FROM rechnungen r JOIN auftraege a ON a.id=r.auftrag_id JOIN kunden k ON k.id=a.kunde_id ORDER BY r.datum DESC, r.id DESC").fetchall()
+    completed = db.execute("SELECT a.id, a.auftragsnummer, a.bezeichnung, k.name AS kundenname FROM auftraege a JOIN kunden k ON k.id=a.kunde_id WHERE a.status='abgeschlossen' ORDER BY a.auftragsnummer").fetchall()
+    return render_template("rechnungen.html", rechnungen=invoices, auftraege=completed)
+
+
+@app.route("/rechnungen/<int:invoice_id>")
+@roles_required("admin", "buchhalter")
+def rechnung_detail(invoice_id: int):
+    db = get_db()
+    invoice = db.execute("SELECT r.*, a.auftragsnummer, a.bezeichnung, k.* FROM rechnungen r JOIN auftraege a ON a.id=r.auftrag_id JOIN kunden k ON k.id=a.kunde_id WHERE r.id=?", (invoice_id,)).fetchone()
+    if not invoice:
+        abort(404)
+    lines = db.execute("SELECT * FROM rechnung_positionen WHERE rechnung_id=?", (invoice_id,)).fetchall()
+    return render_template("rechnung_detail.html", rechnung=invoice, positionen=lines)
+
+
+@app.route("/rechnungen/<int:invoice_id>/pdf")
+@roles_required("admin", "buchhalter")
+def rechnung_pdf(invoice_id: int):
+    db = get_db()
+    invoice = db.execute("SELECT r.*, a.auftragsnummer, a.bezeichnung, k.* FROM rechnungen r JOIN auftraege a ON a.id=r.auftrag_id JOIN kunden k ON k.id=a.kunde_id WHERE r.id=?", (invoice_id,)).fetchone()
+    if not invoice:
+        abort(404)
+    lines = db.execute("SELECT * FROM rechnung_positionen WHERE rechnung_id=?", (invoice_id,)).fetchall()
+    html = render_template("rechnung_druck.html", rechnung=invoice, positionen=lines)
+    if HTML is None:
+        return Response(html, mimetype="text/html")
+    pdf = HTML(string=html, base_url=str(BASE_DIR)).write_pdf()
+    return send_file(io.BytesIO(pdf), mimetype="application/pdf", as_attachment=True, download_name=f"{invoice['rechnungsnummer']}.pdf")
+
+
+@app.route("/rechnungen/<int:invoice_id>/xml")
+@roles_required("admin", "buchhalter")
+def rechnung_xml(invoice_id: int):
+    db = get_db()
+    invoice = db.execute("SELECT r.*, a.auftragsnummer, a.bezeichnung, k.name AS kundenname, k.ust_id FROM rechnungen r JOIN auftraege a ON a.id=r.auftrag_id JOIN kunden k ON k.id=a.kunde_id WHERE r.id=?", (invoice_id,)).fetchone()
+    if not invoice:
+        abort(404)
+    lines = db.execute("SELECT * FROM rechnung_positionen WHERE rechnung_id=?", (invoice_id,)).fetchall()
+    root = ET.Element("KADBInvoice", {"version": "1.0"})
+    for key in ("rechnungsnummer", "datum", "faellig_am", "auftragsnummer", "kundenname", "ust_id"):
+        ET.SubElement(root, key).text = str(invoice[key] or "")
+    totals = ET.SubElement(root, "Totals")
+    for key in ("gesamtbetrag_netto", "mwst_satz", "gesamtbetrag_brutto"):
+        ET.SubElement(totals, key).text = f"{float(invoice[key]):.2f}"
+    positions = ET.SubElement(root, "Positions")
+    for line in lines:
+        item = ET.SubElement(positions, "Position")
+        for key in ("bezeichnung", "menge", "einzelpreis_netto", "betrag_netto"):
+            ET.SubElement(item, key).text = str(line[key])
+    data = ET.tostring(root, encoding="utf-8", xml_declaration=True)
+    return Response(data, mimetype="application/xml", headers={"Content-Disposition": f"attachment; filename={invoice['rechnungsnummer']}.xml"})
+
+
+@app.route("/reports")
+@login_required
+def reports():
+    return render_template("reports.html")
+
+
+def report_rows(args: dict[str, str]) -> list[dict[str, Any]]:
+    db = get_db()
+    query = "SELECT z.*, a.auftragsnummer, a.bezeichnung, a.stundensatz, a.tagessatz, a.kilometersatz, k.name AS kundenname, m.name AS mitarbeitername FROM zeiteintraege z JOIN auftraege a ON a.id=z.auftrag_id JOIN kunden k ON k.id=a.kunde_id JOIN mitarbeiter m ON m.id=z.mitarbeiter_id WHERE z.ende_zeit IS NOT NULL"
+    params: list[Any] = []
+    if args.get("von"):
+        query += " AND z.datum >= ?"; params.append(args["von"])
+    if args.get("bis"):
+        query += " AND z.datum <= ?"; params.append(args["bis"])
+    if args.get("kunde_id"):
+        query += " AND k.id = ?"; params.append(args["kunde_id"])
+    if args.get("auftrag_id"):
+        query += " AND a.id = ?"; params.append(args["auftrag_id"])
+    if args.get("mitarbeiter_id"):
+        query += " AND m.id = ?"; params.append(args["mitarbeiter_id"])
+    rows = []
+    for row in db.execute(query + " ORDER BY z.datum", params).fetchall():
+        hours = time_hours(row)
+        rows.append({"datum": row["datum"], "auftrag": row["auftragsnummer"], "kunde": row["kundenname"], "mitarbeiter": row["mitarbeitername"], "stunden": round(hours, 2), "kilometer": float(row["kilometer"]), "tage": float(row["tage"]), "netto": round(hours * row["stundensatz"] + row["tage"] * row["tagessatz"] + row["kilometer"] * row["kilometersatz"], 2)})
+    return rows
+
+
+@app.route("/reports/export.csv")
+@login_required
+def report_csv():
+    rows = report_rows(request.args.to_dict())
+    output = io.StringIO(); writer = csv.DictWriter(output, fieldnames=["datum", "auftrag", "kunde", "mitarbeiter", "stunden", "kilometer", "tage", "netto"]); writer.writeheader(); writer.writerows(rows)
+    return Response(output.getvalue(), mimetype="text/csv", headers={"Content-Disposition": "attachment; filename=KADB-Report.csv"})
+
+
+@app.route("/reports/export.xlsx")
+@login_required
+def report_xlsx():
+    if Workbook is None:
+        abort(503, description="Excel-Export benötigt openpyxl.")
+    rows = report_rows(request.args.to_dict()); workbook = Workbook(); sheet = workbook.active; sheet.title = "Report"
+    headers = ["Datum", "Auftrag", "Kunde", "Mitarbeiter", "Stunden", "Kilometer", "Tage", "Netto"]
+    sheet.append(headers)
+    for row in rows: sheet.append([row["datum"], row["auftrag"], row["kunde"], row["mitarbeiter"], row["stunden"], row["kilometer"], row["tage"], row["netto"]])
+    stream = io.BytesIO(); workbook.save(stream); stream.seek(0)
+    return send_file(stream, as_attachment=True, download_name="KADB-Report.xlsx", mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+@app.route("/import-export", methods=["GET", "POST"])
+@roles_required("admin")
+def import_export():
+    db = get_db(); tables = ["kunden", "auftraege", "mitarbeiter", "zeiteintraege", "rechnungen", "rechnung_positionen", "benutzer", "rollen", "audit_log"]
+    if request.method == "POST":
+        check_csrf()
+        mode = request.form.get("mode")
+        if mode == "save-path":
+            path = request.form.get("path", "").strip()
+            db.execute("INSERT INTO app_settings (schluessel, wert) VALUES ('excel_path', ?) ON CONFLICT(schluessel) DO UPDATE SET wert=excluded.wert", (path,)); db.commit(); flash("Voreinstellung gespeichert.", "success")
+        elif mode == "import":
+            if load_workbook is None: abort(503, description="Excel-Import benötigt openpyxl.")
+            upload = request.files.get("file")
+            if not upload or not upload.filename.lower().endswith((".xlsx", ".xlsm")): flash("Bitte eine Excel-Datei auswählen.", "danger")
+            else:
+                imported = 0; workbook = load_workbook(upload, read_only=True, data_only=True)
+                allowed = set(tables)
+                try:
+                    for sheet in workbook.worksheets:
+                        if sheet.title not in allowed: continue
+                        values = list(sheet.values)
+                        if not values: continue
+                        headers = [str(v) for v in values[0] if v is not None]
+                        valid = [h for h in headers if h in {r[1] for r in db.execute(f"PRAGMA table_info({sheet.title})") }]
+                        if not valid: continue
+                        placeholders = ",".join("?" for _ in valid)
+                        for raw in values[1:]:
+                            row = dict(zip(headers, raw))
+                            data = [row.get(h) for h in valid]
+                            cur = db.execute(f"INSERT OR IGNORE INTO {sheet.title} ({','.join(valid)}) VALUES ({placeholders})", data)
+                            imported += cur.rowcount
+                    audit("datenbank", "import", f"datensaetze={imported}"); db.commit(); flash(f"Import abgeschlossen: {imported} neue Datensätze.", "success")
+                except sqlite3.Error as exc:
+                    db.rollback(); flash(f"Import abgebrochen: {exc}", "danger")
+    setting = db.execute("SELECT wert FROM app_settings WHERE schluessel='excel_path'").fetchone()
+    return render_template("import_export.html", excel_path=setting["wert"] if setting else "", tables=tables)
+
+
+@app.route("/export-datenbank.xlsx")
+@roles_required("admin")
+def export_database():
+    if Workbook is None: abort(503, description="Excel-Export benötigt openpyxl.")
+    db = get_db(); tables = ["kunden", "auftraege", "mitarbeiter", "zeiteintraege", "rechnungen", "rechnung_positionen", "benutzer", "rollen", "audit_log"]
+    workbook = Workbook(); workbook.remove(workbook.active)
+    for table in tables:
+        sheet = workbook.create_sheet(table[:31]); rows = db.execute(f"SELECT * FROM {table}").fetchall(); columns = [d["name"] for d in db.execute(f"PRAGMA table_info({table})").fetchall()]; sheet.append(columns)
+        for row in rows: sheet.append([row[column] for column in columns])
+    stream = io.BytesIO(); workbook.save(stream); stream.seek(0)
+    return send_file(stream, as_attachment=True, download_name="KADB-Datenbank.xlsx", mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+@app.route("/admin/benutzer", methods=["GET", "POST"])
+@roles_required("admin")
+def benutzerverwaltung():
+    db = get_db()
+    if request.method == "POST":
+        check_csrf()
+        try:
+            login_name = request.form["login"].strip(); password = request.form["password"]; role = request.form["rolle"]
+            if len(login_name) < 3 or len(password) < 12: raise ValueError("Login/Passwort erfüllen nicht die Mindestlänge.")
+            employee = db.execute("INSERT INTO mitarbeiter (name, email, rolle) VALUES (?, ?, ?) RETURNING id", (request.form.get("name", login_name).strip(), request.form.get("email", "").strip(), role)).fetchone()
+            db.execute("INSERT INTO benutzer (login, passwort_hash, rolle_id, mitarbeiter_id) VALUES (?, ?, ?, ?)", (login_name, generate_password_hash(password), get_role_id(role), employee["id"]))
+            audit("benutzer", "create", login_name); db.commit(); flash("Benutzer angelegt.", "success")
+        except (ValueError, KeyError, sqlite3.IntegrityError) as exc: flash(f"Benutzer konnte nicht angelegt werden: {exc}", "danger")
+    users = db.execute("SELECT b.*, r.name AS rollenname, m.name AS mitarbeitername FROM benutzer b JOIN rollen r ON r.id=b.rolle_id LEFT JOIN mitarbeiter m ON m.id=b.mitarbeiter_id ORDER BY b.login").fetchall()
+    return render_template("benutzer.html", benutzer=users, roles=ROLE_NAMES)
+
+
+@app.route("/admin/benutzer/<int:user_id>/api-token", methods=["POST"])
+@roles_required("admin")
+def api_token_erzeugen(user_id: int):
+    check_csrf()
+    token = secrets.token_urlsafe(32)
+    digest = hashlib.sha256(token.encode()).hexdigest()
+    db = get_db()
+    user = db.execute("SELECT login FROM benutzer WHERE id=?", (user_id,)).fetchone()
+    if not user:
+        abort(404)
+    db.execute("UPDATE benutzer SET api_token_hash=? WHERE id=?", (digest, user_id))
+    audit("benutzer", "api_token_rotate", f"user_id={user_id}")
+    db.commit()
+    flash(f"Neuer API-Key für {user['login']} (nur jetzt sichtbar): {token}", "success")
+    return redirect(url_for("benutzerverwaltung"))
+
+
+@app.route("/admin/audit")
+@roles_required("admin")
+def audit_log():
+    rows = get_db().execute("SELECT l.*, b.login FROM audit_log l LEFT JOIN benutzer b ON b.id=l.user_id ORDER BY l.datum DESC, l.id DESC LIMIT 500").fetchall()
+    return render_template("audit.html", audit_log=rows)
+
+
+@app.route("/api/v1/health")
+def api_health():
+    return jsonify({"status": "ok", "service": "KADB"})
+
+
+def api_user() -> sqlite3.Row | None:
+    key = request.headers.get("X-API-Key", "")
+    if not key: return None
+    # Tokens werden nie im Klartext gespeichert; zur Kompatibilität wird ein SHA-256-Digest verglichen.
+    digest = hashlib.sha256(key.encode()).hexdigest()
+    return get_db().execute("SELECT b.*, r.name AS rollenname FROM benutzer b JOIN rollen r ON r.id=b.rolle_id WHERE b.api_token_hash=? AND b.aktiv=1", (digest,)).fetchone()
+
+
+@app.route("/api/v1/auftraege")
+def api_orders():
+    if not api_user(): return jsonify({"error": "API-Key erforderlich"}), 401
+    rows = get_db().execute("SELECT a.id, a.auftragsnummer, a.bezeichnung, a.status, k.kundennummer, k.name AS kunde FROM auftraege a JOIN kunden k ON k.id=a.kunde_id ORDER BY a.auftragsnummer").fetchall()
+    return jsonify([dict(row) for row in rows])
+
+
+@app.route("/api/v1/zeiten", methods=["GET", "POST"])
+def api_times():
+    user = api_user()
+    if not user:
+        return jsonify({"error": "API-Key erforderlich"}), 401
+    db = get_db()
+    if request.method == "GET":
+        rows = db.execute(
+            "SELECT z.id, z.auftrag_id, z.mitarbeiter_id, z.datum, z.start_zeit, z.ende_zeit, "
+            "z.pause_minuten, z.kilometer, z.tage, z.beschreibung, z.status, a.auftragsnummer "
+            "FROM zeiteintraege z JOIN auftraege a ON a.id=z.auftrag_id "
+            "WHERE z.mitarbeiter_id=? ORDER BY z.datum DESC, z.start_zeit DESC",
+            (user["mitarbeiter_id"],),
+        ).fetchall()
+        return jsonify([dict(row) for row in rows])
+
+    if not user["mitarbeiter_id"]:
+        return jsonify({"error": "API-Benutzer benötigt eine Mitarbeiterzuordnung"}), 400
+    payload = request.get_json(silent=True) or {}
+    try:
+        order_id = int(payload["auftrag_id"])
+        start = parse_datetime(payload.get("start_zeit"))
+        end = parse_datetime(payload.get("ende_zeit"))
+        if not start:
+            raise ValueError("start_zeit ist erforderlich")
+        order = db.execute("SELECT status FROM auftraege WHERE id=?", (order_id,)).fetchone()
+        if not order or order["status"] == "abgeschlossen":
+            raise ValueError("Auftrag ist nicht aktiv")
+        if end and datetime.fromisoformat(end) < datetime.fromisoformat(start):
+            raise ValueError("ende_zeit muss nach start_zeit liegen")
+        cur = db.execute(
+            "INSERT INTO zeiteintraege (auftrag_id, mitarbeiter_id, datum, start_zeit, ende_zeit, pause_minuten, kilometer, tage, beschreibung) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (order_id, user["mitarbeiter_id"], payload.get("datum") or start[:10], start, end, positive_money(payload.get("pause_minuten", 0)), positive_money(payload.get("kilometer", 0)), positive_money(payload.get("tage", 0)), str(payload.get("beschreibung", ""))[:2000]),
+        )
+        audit("zeiteintraege", "api_create", f"id={cur.lastrowid}", user_id=user["id"])
+        db.commit()
+        return jsonify({"id": cur.lastrowid, "status": "eingereicht"}), 201
+    except (KeyError, TypeError, ValueError) as exc:
+        return jsonify({"error": str(exc)}), 400
+
+
+@app.errorhandler(403)
+def forbidden(_error):
+    return render_template("error.html", code=403, message="Zugriff verweigert."), 403
+
+
+@app.errorhandler(404)
+def not_found(_error):
+    return render_template("error.html", code=404, message="Die angeforderte Seite wurde nicht gefunden."), 404
+
+
+@app.errorhandler(413)
+def too_large(_error):
+    return render_template("error.html", code=413, message="Die Datei ist zu groß."), 413
 
 
 if __name__ == "__main__":
     init_database()
-    app.run(debug=True)
+    app.run(host=os.environ.get("KADB_HOST", "127.0.0.1"), port=int(os.environ.get("KADB_PORT", "5000")), debug=os.environ.get("KADB_DEBUG", "0") == "1")
