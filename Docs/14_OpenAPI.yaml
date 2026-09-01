@@ -1,0 +1,99 @@
+openapi: 3.0.3
+info:
+  title: KADB API
+  version: 1.0.0-mvp
+  description: REST-Schnittstelle für KADB. Die API dient aktuell primär der mobilen Zeiterfassung.
+servers:
+  - url: /
+security:
+  - apiKey: []
+paths:
+  /api/v1/health:
+    get:
+      summary: Erreichbarkeit prüfen
+      security: []
+      responses:
+        '200':
+          description: Dienst ist erreichbar
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: {type: string, example: ok}
+                  service: {type: string, example: KADB}
+  /api/v1/auftraege:
+    get:
+      summary: Aufträge abrufen
+      responses:
+        '200':
+          description: Auftragsliste
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Auftrag'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+  /api/v1/zeiten:
+    get:
+      summary: Eigene Zeiteinträge abrufen
+      responses:
+        '200':
+          description: Zeiteinträge des API-Benutzers
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Zeiteintrag'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+    post:
+      summary: Zeiteintrag aus mobiler Anwendung anlegen
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ZeiteintragInput'
+      responses:
+        '201':
+          description: Eintrag wurde angelegt
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: {type: integer}
+                  status: {type: string, example: eingereicht}
+        '400': {description: Ungültige Eingabe}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+components:
+  securitySchemes:
+    apiKey:
+      type: apiKey
+      in: header
+      name: X-API-Key
+  responses:
+    Unauthorized:
+      description: API-Key fehlt oder ist ungültig
+  schemas:
+    Auftrag:
+      type: object
+      properties:
+        id: {type: integer}
+        auftragsnummer: {type: string}
+        bezeichnung: {type: string}
+        status: {type: string, enum: [offen, pausiert, abgeschlossen]}
+        kundennummer: {type: string}
+        kunde: {type: string}
+    ZeiteintragInput:
+      type: object
+      required: [auftrag_id, start_zeit]
+      properties:
+        auftrag_id: {type: integer, minimum: 1}
+        datum: {type: string, format: date}
+        start_zeit: {type: string, format: date-time}
+        ende_zeit: {type: string, format: date-time}
+        pause_minuten: {type: number, minimum: 0, default: 0}
+        kilometer: {type: number, minimum: 0, default: 0}
+        tage: {type: number, minimum: 0, default: 0}
+        beschreibung: {type: string, maxLength: 2000}

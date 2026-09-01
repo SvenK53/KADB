@@ -51,4 +51,4 @@ pytest -q
 
 Der aktuelle Stand ist ein funktionsfähiger MVP für den lokalen Debian/Linux-Entwicklungsbetrieb. Für einen produktiven Mehrbenutzerbetrieb sind insbesondere PostgreSQL, TLS-Terminierung, Secret-Management, Backup-/Restore-Tests, externe Benutzerverwaltung, Lasttests, DSGVO-Aufbewahrungskonzept und eine geprüfte E-Rechnungs-/ZUGFeRD-Implementierung noch projektspezifisch zu planen und abzunehmen. Der XML-Endpunkt ist deshalb ausdrücklich ein KADB-XML-Export und keine behauptete ZUGFeRD-Zertifizierung.
 
-Die detaillierte Dokumentation liegt unter [`Docs/`](Docs/01_Uebersicht.md).
+Die detaillierte Dokumentation liegt unter [`Docs/`](Docs/01_Uebersicht.md), einschließlich der API-Spezifikation [`Docs/14_OpenAPI.yaml`](Docs/14_OpenAPI.yaml).

@@ -16,7 +16,7 @@ Stand: 2026-09-01
 | Import | Excel-Import im Exportformat; `INSERT OR IGNORE`, vorhandene Datensätze werden nicht überschrieben |
 | Rollen | Admin, Vertrieb, Projekt-Leiter, Buchhalter, Mitarbeiter |
 | Audit | Änderungsereignisse für zentrale Anlage, Änderung, Löschung, Login, Timer und Status |
-| API | `GET /api/v1/health`, API-Key-geschützter Auftragsabruf und mobile Zeiterfassung unter `GET/POST /api/v1/zeiten` |
+| API | `GET /api/v1/health`, API-Key-geschützter Auftragsabruf und mobile Zeiterfassung unter `GET/POST /api/v1/zeiten`; OpenAPI-Datei unter `Docs/14_OpenAPI.yaml` |
 | Sicherheit | CSRF-Schutz für HTML-POSTs, Passwort-Hashing, sichere Session-Optionen, keine Standardpasswörter im Quelltext |
 
 ## Bewusst noch offen
